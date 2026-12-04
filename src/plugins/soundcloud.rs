@@ -24,9 +24,20 @@ pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result
         "type".into(),
         js(&data, "type").unwrap_or_else(|| "rich".into()).into(),
     );
+    let mut description = js(&data, "description");
+    if description.is_none() {
+        description = fetcher
+            .fetch_text(url, None, "text/html", "Mozilla/5.0", true)
+            .await
+            .ok()
+            .and_then(|page| {
+                let document = Html::parse_document(&page.body);
+                meta_content(&document, "og:description")
+                    .or_else(|| meta_content(&document, "twitter:description"))
+            });
+    }
     let mut result = summary(url, js(&data, "title"));
-    result.description =
-        js(&data, "description").map(|html| clip(&normalize_spaces(&html_text(&html)), 300));
+    result.description = description.map(|html| clip(&normalize_spaces(&html_text(&html)), 300));
     result.icon = Some("https://soundcloud.com/favicon.ico".into());
     result.thumbnail = js(&data, "thumbnail_url");
     result.medias = result.thumbnail.clone().map(|v| vec![v]);
