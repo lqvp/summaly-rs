@@ -24,38 +24,55 @@ pub(super) async fn summarize(
     lang: Option<&str>,
 ) -> anyhow::Result<Summary> {
     let (country, kind, id) = content_parts(url).context("not an Apple Music content URL")?;
+    let page_result = fetcher
+        .fetch_text(url, lang, "text/html", "Mozilla/5.0", true)
+        .await;
     let mut oembed_url = Url::parse("https://music.apple.com/api/oembed")?;
     oembed_url
         .query_pairs_mut()
         .append_pair("url", url.as_str());
-    let data = fetch_json(fetcher, &oembed_url, "Mozilla/5.0").await?;
+    let oembed_result = fetch_json(fetcher, &oembed_url, "Mozilla/5.0").await;
+    if page_result.is_err() && oembed_result.is_err() {
+        return Err(oembed_result
+            .err()
+            .unwrap_or_else(|| anyhow::anyhow!("fetch failed")));
+    }
+    let page = page_result.map(|page| page.body).unwrap_or_default();
+    let document = Html::parse_document(&page);
+    let data = oembed_result.unwrap_or(Value::Null);
     let player = js(&data, "html")
         .and_then(|html| parse_oembed_iframe(&html, data.get("width"), data.get("height")))
         .unwrap_or_default();
-    let page = fetcher
-        .fetch_text(url, lang, "text/html", "Mozilla/5.0", true)
-        .await
-        .map(|page| page.body)
-        .unwrap_or_default();
-    let document = Html::parse_document(&page);
     let mut entity = Map::new();
     entity.insert("country".into(), country.into());
-    entity.insert("type".into(), kind.into());
+    entity.insert("type".into(), kind.clone().into());
     entity.insert("id".into(), id.into());
     if let Some(song_id) = query(url, "i") {
         entity.insert("songId".into(), song_id.into());
     }
+    if let Some(content_id) = meta_content(&document, "apple:content_id") {
+        entity.insert("contentId".into(), content_id.into());
+    }
     let mut author = Map::new();
     put(&mut author, "name", data.get("author_name"));
     put(&mut author, "url", data.get("author_url"));
+    if kind == "artist" {
+        if let Some(name) = meta_content(&document, "apple:title") {
+            author.insert("name".into(), name.into());
+        }
+        if let Some(artist_url) = meta_content(&document, "og:url") {
+            author.insert("url".into(), artist_url.into());
+        }
+    }
     let mut detail = Map::new();
     detail.insert("entity".into(), entity.into_iter().collect());
     detail.insert("author".into(), author.into_iter().collect());
-    let mut result = summary(url, js(&data, "title"));
+    let title = meta_content(&document, "apple:title").or_else(|| js(&data, "title"));
+    let mut result = summary(url, title);
     result.description = meta_content(&document, "og:description")
         .or_else(|| meta_content(&document, "twitter:description"));
     result.icon = Some("https://music.apple.com/favicon.ico".into());
-    result.thumbnail = js(&data, "thumbnail_url");
+    result.thumbnail = js(&data, "thumbnail_url").or_else(|| meta_content(&document, "og:image"));
     result.medias = result.thumbnail.clone().map(|v| vec![v]);
     result.thumbnail_style = result
         .thumbnail
