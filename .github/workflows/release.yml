@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  binary:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - name: Install musl toolchain
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools musl-dev
+      - name: Build static binary
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+      - name: Package binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          asset="summaly-rs-${version}-x86_64-unknown-linux-musl.tar.gz"
+          mkdir -p dist
+          cp target/x86_64-unknown-linux-musl/release/summaly-rs dist/summaly-rs
+          strip dist/summaly-rs
+          tar -C dist -czf "$asset" summaly-rs
+          sha256sum "$asset" > "$asset.sha256"
+          mv "$asset" "$asset.sha256" dist/
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          asset="dist/summaly-rs-${version}-x86_64-unknown-linux-musl.tar.gz"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$asset" "$asset.sha256" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$asset" "$asset.sha256" --verify-tag --generate-notes
+          fi
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/master' }}
+            type=sha,format=short
+            type=ref,event=tag
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+      - name: Verify anonymous GHCR access
+        shell: bash
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          image="$(printf '%s\n' "$IMAGE_TAGS" | sed '/^$/d' | head -n1)"
+          if [[ -z "$image" ]]; then
+            echo "No image tag was generated" >&2
+            exit 1
+          fi
+          anonymous_config="$(mktemp -d)"
+          trap 'rm -rf "$anonymous_config"' EXIT
+          if ! DOCKER_CONFIG="$anonymous_config" docker manifest inspect "$image" >/dev/null; then
+            echo "GHCR package is not publicly readable: $image" >&2
+            echo "On the first publish, open the summaly-rs package settings in GitHub Packages," >&2
+            echo "change visibility to Public, then rerun this workflow." >&2
+            exit 1
+          fi
