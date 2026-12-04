@@ -2,6 +2,11 @@ use super::common::*;
 
 pub(super) fn content_parts(url: &Url) -> Option<(String, String)> {
     let host = url.host_str()?.trim_start_matches("www.");
+    let host = if host == "m.twitch.tv" {
+        "twitch.tv"
+    } else {
+        host
+    };
     let segments: Vec<_> = url
         .path_segments()?
         .filter(|segment| !segment.is_empty())
@@ -13,6 +18,11 @@ pub(super) fn content_parts(url: &Url) -> Option<(String, String)> {
     }
     if host != "twitch.tv" {
         return None;
+    }
+    if segments.get(1).is_some_and(|segment| *segment == "clip")
+        && let Some(slug) = segments.get(2)
+    {
+        return Some(("clip".into(), slug.to_string()));
     }
     if segments.first().is_some_and(|segment| *segment == "videos")
         && let Some(id) = segments.get(1)
@@ -56,7 +66,9 @@ pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result
                 }
                 "video" => {
                     let mut embed = Url::parse("https://player.twitch.tv/").ok()?;
-                    embed.query_pairs_mut().append_pair("video", &id);
+                    embed
+                        .query_pairs_mut()
+                        .append_pair("video", &format!("v{id}"));
                     embed
                 }
                 _ => {
@@ -129,6 +141,18 @@ mod tests {
         assert_eq!(
             content_parts(&Url::parse("https://clips.twitch.tv/SomeClipSlug").unwrap()),
             Some(("clip".into(), "SomeClipSlug".into()))
+        );
+    }
+
+    #[test]
+    fn extracts_channel_clip_and_mobile_channel() {
+        assert_eq!(
+            content_parts(&Url::parse("https://www.twitch.tv/shroud/clip/SomeClipSlug").unwrap()),
+            Some(("clip".into(), "SomeClipSlug".into()))
+        );
+        assert_eq!(
+            content_parts(&Url::parse("https://m.twitch.tv/shroud").unwrap()),
+            Some(("channel".into(), "shroud".into()))
         );
     }
 
