@@ -1,10 +1,28 @@
 use super::common::*;
 
 pub(super) fn content_parts(url: &Url) -> Option<(String, String)> {
-    if let Some(id) = path_regex(url, r"^/artworks/(\d+)") {
-        return Some(("illust".into(), id));
+    let mut segments: Vec<_> = url
+        .path_segments()?
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    if segments.first().is_some_and(|segment| {
+        segment.len() == 2 && segment.chars().all(|ch| ch.is_ascii_lowercase())
+    }) {
+        segments.remove(0);
     }
-    if url.path() == "/novel/show.php" {
+    if segments
+        .first()
+        .is_some_and(|segment| *segment == "artworks")
+        && let Some(id) = segments.get(1)
+        && id.chars().all(|ch| ch.is_ascii_digit())
+    {
+        return Some(("illust".into(), id.to_string()));
+    }
+    if segments.first().is_some_and(|segment| *segment == "novel")
+        && segments
+            .get(1)
+            .is_some_and(|segment| *segment == "show.php")
+    {
         return query(url, "id").map(|id| ("novel".into(), id));
     }
     None
@@ -47,20 +65,25 @@ pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result
     } else {
         vec![]
     };
-    let thumbnail = body
-        .get("urls")
-        .and_then(|urls| js(urls, "regular"))
-        .or_else(|| js(&body, "coverUrl"));
-    let medias = if pages.is_empty() {
-        thumbnail.clone().map(|url| vec![url])
+    let thumbnail = Some(if kind == "illust" {
+        format!("https://embed.pixiv.net/artwork.php?illust_id={id}")
     } else {
-        let urls: Vec<_> = pages
+        format!("https://embed.pixiv.net/novel.php?id={id}")
+    });
+    let source_images: Vec<_> = if pages.is_empty() {
+        body.get("urls")
+            .and_then(|urls| js(urls, "regular"))
+            .or_else(|| js(&body, "coverUrl"))
+            .into_iter()
+            .collect()
+    } else {
+        pages
             .iter()
             .filter_map(|page| page.get("urls"))
             .filter_map(|urls| js(urls, "regular"))
-            .collect();
-        (!urls.is_empty()).then_some(urls)
+            .collect()
     };
+    let medias = thumbnail.clone().map(|url| vec![url]);
     let tags = tag_names(&body);
     let mut author = Map::new();
     put(&mut author, "name", body.get("userName"));
@@ -98,6 +121,14 @@ pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result
     ] {
         put(&mut work, key, body.get(key));
     }
+    work.insert(
+        "sourceImages".into(),
+        source_images
+            .into_iter()
+            .map(Value::String)
+            .collect::<Vec<_>>()
+            .into(),
+    );
     let mut detail = Map::new();
     detail.insert("author".into(), author.into_iter().collect());
     detail.insert("work".into(), work.into_iter().collect());
@@ -136,6 +167,14 @@ mod tests {
     fn extracts_artwork_id() {
         assert_eq!(
             content_parts(&Url::parse("https://www.pixiv.net/artworks/109438301").unwrap()),
+            Some(("illust".into(), "109438301".into()))
+        );
+    }
+
+    #[test]
+    fn extracts_language_prefixed_artwork_id() {
+        assert_eq!(
+            content_parts(&Url::parse("https://www.pixiv.net/en/artworks/109438301").unwrap()),
             Some(("illust".into(), "109438301".into()))
         );
     }
