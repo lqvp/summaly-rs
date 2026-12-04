@@ -28,7 +28,10 @@ pub(super) async fn amazon(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Su
         .fetch_text(url, Some("ja-JP"), "text/html", ua, true)
         .await?;
     let document = Html::parse_document(&fetched.body);
-    if fetched.body[..fetched.body.len().min(20000)]
+    if fetched
+        .body
+        .get(..fetched.body.len().min(20000))
+        .unwrap_or(&fetched.body)
         .to_ascii_lowercase()
         .contains("captcha")
         && !fetched.body.contains("landingImage")
@@ -70,6 +73,7 @@ pub(super) async fn amazon(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Su
         .and_then(|attrs| {
             attrs
                 .attr("data-old-hires")
+                .filter(|value| !value.is_empty())
                 .or_else(|| attrs.attr("src"))
                 .map(str::to_string)
         })

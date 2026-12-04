@@ -4,7 +4,7 @@ pub(super) fn youtube_id(url: &Url) -> Option<String> {
     if host_matches(url, "youtu.be") {
         return url
             .path_segments()?
-            .nth(1)
+            .next()
             .filter(|v| !v.is_empty())
             .map(Into::into);
     }
@@ -32,8 +32,9 @@ pub(super) async fn youtube(
     let oembed: Value = serde_json::from_str(&oembed_text)?;
     let page = fetcher
         .fetch_text(&watch, lang, "text/html", "Mozilla/5.0", true)
-        .await?
-        .body;
+        .await
+        .map(|page| page.body)
+        .unwrap_or_default();
     let details = page
         .find("ytInitialPlayerResponse")
         .and_then(|pos| page[pos..].find('{').map(|off| pos + off))
@@ -65,6 +66,7 @@ pub(super) async fn youtube(
     result.description = js(&details, "shortDescription").map(|v| clip(&normalize_spaces(&v), 300));
     result.icon = Some("https://www.youtube.com/favicon.ico".into());
     result.thumbnail = thumbnail.clone();
+    result.medias = thumbnail.clone().map(|v| vec![v]);
     result.thumbnail_style = thumbnail.map(|_| "summary_large_image".into());
     result.sitename = Some("YouTube".into());
     result.player = player;

@@ -35,6 +35,7 @@ pub(super) async fn spotify(fetcher: &Summarizer, url: &Url) -> anyhow::Result<S
     result.description = js(&data, "description");
     result.icon = Some("https://open.spotifycdn.com/cdn/images/favicon32.b64ecc03.png".into());
     result.thumbnail = js(&data, "thumbnail_url");
+    result.medias = result.thumbnail.clone().map(|v| vec![v]);
     result.thumbnail_style = result
         .thumbnail
         .as_ref()

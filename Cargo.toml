@@ -10,6 +10,7 @@ chardetng = "1.0.0"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 encoding_rs = "0.8.44"
 futures-util = "0.3.34"
+percent-encoding = "2.3.1"
 regex = "1.13.2"
 reqwest = { version = "0.13.5", features = ["rustls", "json", "stream"] }
 scraper = "0.29.0"

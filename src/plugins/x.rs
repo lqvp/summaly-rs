@@ -75,6 +75,10 @@ pub(super) async fn x_tweet(
     result.thumbnail = thumbnail.clone();
     result.thumbnail_style = thumbnail.as_ref().map(|_| "summary_large_image".into());
     result.sitename = Some("X".into());
+    result.sensitive = tweet
+        .get("possibly_sensitive")
+        .and_then(Value::as_bool)
+        .unwrap_or_default();
     result.medias = (!photos.is_empty()).then_some(photos);
     result.extra = extra(detail.into_iter().collect());
     result.sanitize_urls();

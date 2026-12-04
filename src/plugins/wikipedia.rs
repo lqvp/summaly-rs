@@ -12,6 +12,9 @@ pub(super) async fn wikipedia(fetcher: &Summarizer, url: &Url) -> anyhow::Result
         .strip_prefix("/wiki/")
         .filter(|v| !v.is_empty())
         .context("not an article")?;
+    let title = percent_encoding::percent_decode_str(title)
+        .decode_utf8()
+        .context("invalid article title encoding")?;
     let mut api = Url::parse(&format!("https://{lang}.wikipedia.org/w/api.php"))?;
     api.query_pairs_mut().extend_pairs([
         ("format", "json"),
@@ -24,7 +27,7 @@ pub(super) async fn wikipedia(fetcher: &Summarizer, url: &Url) -> anyhow::Result
         ("redirects", "1"),
         ("piprop", "thumbnail"),
         ("pithumbsize", "640"),
-        ("titles", title),
+        ("titles", title.as_ref()),
     ]);
     let data = fetch_json(fetcher, &api, "Mozilla/5.0").await?;
     let page = data
