@@ -1,9 +1,21 @@
 use super::common::*;
 
 pub(super) fn video_id(url: &Url) -> Option<String> {
-    url.path_segments()?
-        .find(|segment| !segment.is_empty() && segment.chars().all(|ch| ch.is_ascii_digit()))
-        .map(Into::into)
+    let segments: Vec<_> = url
+        .path_segments()?
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    if let Some(position) = segments.iter().position(|segment| *segment == "video")
+        && let Some(id) = segments.get(position + 1)
+        && id.chars().all(|ch| ch.is_ascii_digit())
+    {
+        return Some(id.to_string());
+    }
+    segments
+        .iter()
+        .rev()
+        .find(|segment| segment.chars().all(|ch| ch.is_ascii_digit()))
+        .map(|segment| segment.to_string())
 }
 
 pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
@@ -56,6 +68,15 @@ mod tests {
         );
         assert_eq!(
             video_id(&Url::parse("https://vimeo.com/channels/staffpicks/76979871").unwrap())
+                .as_deref(),
+            Some("76979871")
+        );
+    }
+
+    #[test]
+    fn uses_video_id_inside_album_urls() {
+        assert_eq!(
+            video_id(&Url::parse("https://vimeo.com/album/123456/video/76979871").unwrap())
                 .as_deref(),
             Some("76979871")
         );
