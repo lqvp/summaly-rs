@@ -2,8 +2,13 @@ mod amazon;
 mod apple_music;
 mod common;
 mod dlsite;
+mod nicovideo;
+mod pixiv;
 mod soundcloud;
 mod spotify;
+mod tiktok;
+mod twitch;
+mod vimeo;
 mod wikipedia;
 mod x;
 mod youtube;
@@ -35,6 +40,23 @@ pub(crate) async fn summarize(
     }
     if host_matches(url, "music.apple.com") && apple_music::content_parts(url).is_some() {
         return Some(apple_music::summarize(fetcher, url, lang).await);
+    }
+    if host_matches(url, "tiktok.com") && tiktok::content_id(url).is_some() {
+        return Some(tiktok::summarize(fetcher, url).await);
+    }
+    if host_matches(url, "vimeo.com") && vimeo::video_id(url).is_some() {
+        return Some(vimeo::summarize(fetcher, url).await);
+    }
+    if host_matches(url, "nicovideo.jp") && nicovideo::watch_id(url).is_some() {
+        return Some(nicovideo::summarize(fetcher, url).await);
+    }
+    if host_matches(url, "pixiv.net") && pixiv::content_parts(url).is_some() {
+        return Some(pixiv::summarize(fetcher, url).await);
+    }
+    if (host_matches(url, "twitch.tv") || host_matches(url, "clips.twitch.tv"))
+        && twitch::content_parts(url).is_some()
+    {
+        return Some(twitch::summarize(fetcher, url).await);
     }
     if host_matches(url, "dlsite.com") && dlsite::product_id(url).is_some() {
         return Some(dlsite::summarize(fetcher, url, lang).await);

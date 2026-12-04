@@ -26,6 +26,11 @@ mei23/summaly のプラグイン構成を参考にしつつ、サイト別モジ
 | `spotify` | 公式oEmbed | embed player、entity type/id、サムネイル寸法 |
 | `soundcloud` | 公式oEmbed | embed player、作者、説明、サムネイル |
 | `apple_music` | Apple Music oEmbed + 商品ページmetadata | embed player、作者、country/type/id、サムネイル |
+| `tiktok` | 公式oEmbed + ページ内の現行state | embed player、本文、作者、音楽、統計、サムネイル |
+| `nicovideo` | schema.org VideoObject JSON-LD | embed player、作者、再生数/コメント数、投稿日 |
+| `vimeo` | 公式oEmbed | embed player、作者、動画長、説明、サムネイル |
+| `pixiv` | 現行 `ajax` API | 作品種別、作者、tags、ページ画像一覧、統計、R-18判定 |
+| `twitch` | ページmetadata + embed player生成 | channel/video/clip種別、サムネイル、設定時のembed player |
 | `dlsite` | 商品ページ + schema.org Product JSON-LD | サークル、価格、評価、商品画像一覧、work/announce補正 |
 
 XやYouTubeなどはサイト側の仕様変更で失敗することがあります。サイト別モジュールが失敗した場合は通常のHTML抽出へフォールバックします。
@@ -79,8 +84,11 @@ services:
 | `SUMMALY_CONTENT_LENGTH_LIMIT` | `10485760` bytes |
 | `SUMMALY_CONTENT_LENGTH_REQUIRED` | `false` |
 | `SUMMALY_ALLOW_PRIVATE_NETWORKS` | `false` |
+| `SUMMALY_TWITCH_PLAYER_PARENT` | なし |
 
 `allowPrivateNetworks` はローカルテスト専用です。公開サービスでは有効にしないでください。
+
+Twitchのembed playerを有効にするには、Misskeyなど実際にiframeを埋め込む公開ホスト名を `twitchPlayerParent` / `SUMMALY_TWITCH_PLAYER_PARENT` に設定してください。Twitch側の仕様上、未設定では再生可能なplayer URLを発行できません。
 
 ## レスポンス例
 

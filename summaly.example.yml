@@ -7,3 +7,5 @@ contentLengthLimit: 10485760
 contentLengthRequired: false
 # Enable only for local development/tests. Keep disabled when exposing the service.
 allowPrivateNetworks: false
+# Required for playable Twitch embeds. Set this to the public host embedding the player, such as misskey.example.com.
+# twitchPlayerParent: misskey.example.com

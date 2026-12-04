@@ -16,6 +16,7 @@ pub struct Config {
     pub content_length_limit: usize,
     pub content_length_required: bool,
     pub allow_private_networks: bool,
+    pub twitch_player_parent: Option<String>,
 }
 
 impl Default for Config {
@@ -33,6 +34,7 @@ impl Default for Config {
             content_length_limit: 10 * 1024 * 1024,
             content_length_required: false,
             allow_private_networks: false,
+            twitch_player_parent: None,
         }
     }
 }
@@ -82,6 +84,11 @@ impl Config {
         }
         if let Ok(value) = std::env::var("SUMMALY_ALLOW_PRIVATE_NETWORKS") {
             config.allow_private_networks = parse_bool(&value)?;
+        }
+        if let Ok(value) = std::env::var("SUMMALY_TWITCH_PLAYER_PARENT")
+            && !value.is_empty()
+        {
+            config.twitch_player_parent = Some(value);
         }
 
         Ok(config)

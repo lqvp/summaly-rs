@@ -103,6 +103,10 @@ impl Summarizer {
         .await
     }
 
+    pub(crate) fn twitch_player_parent(&self) -> Option<&str> {
+        self.config.twitch_player_parent.as_deref()
+    }
+
     pub(crate) async fn fetch_text(
         &self,
         url: &Url,
