@@ -32,7 +32,11 @@ pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result
             if action.ends_with("WatchAction") {
                 put(&mut stats, "views", interaction.get("userInteractionCount"));
             } else if action.ends_with("WantAction") {
-                put(&mut stats, "likes", interaction.get("userInteractionCount"));
+                put(
+                    &mut stats,
+                    "mylist",
+                    interaction.get("userInteractionCount"),
+                );
             }
         }
     }
