@@ -11,10 +11,14 @@ pub(super) fn video_id(url: &Url) -> Option<String> {
     {
         return Some(id.to_string());
     }
-    segments
-        .iter()
-        .find(|segment| segment.chars().all(|ch| ch.is_ascii_digit()))
-        .map(|segment| segment.to_string())
+    let numeric = |segment: &&&str| segment.chars().all(|ch| ch.is_ascii_digit());
+    if matches!(
+        segments.first().copied(),
+        Some("album" | "channels" | "groups" | "showcase")
+    ) {
+        return segments.iter().rev().find(numeric).map(|s| s.to_string());
+    }
+    segments.iter().find(numeric).map(|s| s.to_string())
 }
 
 pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
@@ -85,6 +89,14 @@ mod tests {
     fn ignores_numeric_unlisted_hash() {
         assert_eq!(
             video_id(&Url::parse("https://vimeo.com/76979871/123456789").unwrap()).as_deref(),
+            Some("76979871")
+        );
+    }
+
+    #[test]
+    fn uses_video_id_after_numeric_channel_name() {
+        assert_eq!(
+            video_id(&Url::parse("https://vimeo.com/channels/123456/76979871").unwrap()).as_deref(),
             Some("76979871")
         );
     }
