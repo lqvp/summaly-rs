@@ -1,4 +1,4 @@
-use super::*;
+use super::common::*;
 
 static TWEET_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^/[^/]+/status(?:es)?/(\d+)").unwrap());
@@ -8,7 +8,7 @@ pub(super) fn tweet_id(url: &Url) -> Option<String> {
         .get(1)
         .map(|m| m.as_str().into())
 }
-pub(super) async fn x_tweet(
+pub(super) async fn summarize(
     fetcher: &Summarizer,
     url: &Url,
     lang: Option<&str>,

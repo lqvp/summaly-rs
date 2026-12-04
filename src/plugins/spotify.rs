@@ -1,6 +1,6 @@
-use super::*;
+use super::common::*;
 
-pub(super) async fn spotify(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
+pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
     let mut oembed_url = Url::parse("https://open.spotify.com/oembed")?;
     oembed_url
         .query_pairs_mut()

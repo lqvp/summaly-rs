@@ -1,6 +1,6 @@
-use super::*;
+use super::common::*;
 
-pub(super) async fn dlsite(
+pub(super) async fn summarize(
     fetcher: &Summarizer,
     url: &Url,
     lang: Option<&str>,

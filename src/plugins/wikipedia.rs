@@ -1,6 +1,6 @@
-use super::*;
+use super::common::*;
 
-pub(super) async fn wikipedia(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
+pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
     let host = url.host_str().context("host is required")?;
     let lang = host
         .split('.')

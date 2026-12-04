@@ -1,4 +1,4 @@
-use super::*;
+use super::common::*;
 
 pub(super) fn is_amazon(url: &Url) -> bool {
     [
@@ -19,7 +19,7 @@ pub(super) fn is_amazon(url: &Url) -> bool {
     .iter()
     .any(|domain| host_matches(url, domain))
 }
-pub(super) async fn amazon(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
+pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
     let asin = path_regex(url, r"/(?:dp|gp/product)/([A-Z0-9]{10})")
         .context("not an Amazon product")?
         .to_uppercase();

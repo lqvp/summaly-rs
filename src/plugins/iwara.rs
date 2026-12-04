@@ -1,6 +1,6 @@
-use super::*;
+use super::common::*;
 
-pub(super) async fn iwara(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
+pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
     let id = path_regex(url, r"^/videos?/([A-Za-z0-9]+)").context("not an Iwara video")?;
     let api = Url::parse(&format!("https://api.iwara.tv/video/{id}"))?;
     let data = fetch_json(fetcher, &api, "Discordbot").await?;

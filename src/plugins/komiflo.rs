@@ -1,4 +1,4 @@
-use super::*;
+use super::common::*;
 
 pub(super) fn komiflo_id(url: &Url) -> Option<String> {
     path_regex(url, r"^/(?:#!/)?comics/(\d+)").or_else(|| {
@@ -10,7 +10,7 @@ pub(super) fn komiflo_id(url: &Url) -> Option<String> {
             .map(|m| m.as_str().into())
     })
 }
-pub(super) async fn komiflo(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
+pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
     let id = komiflo_id(url).context("not a Komiflo comic")?;
     let api = Url::parse(&format!("https://api.komiflo.com/content/id/{id}"))?;
     let data = fetch_json(fetcher, &api, "Mozilla/5.0").await?;

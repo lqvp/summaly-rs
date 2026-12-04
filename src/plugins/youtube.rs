@@ -1,4 +1,4 @@
-use super::*;
+use super::common::*;
 
 pub(super) fn youtube_id(url: &Url) -> Option<String> {
     if host_matches(url, "youtu.be") {
@@ -13,7 +13,7 @@ pub(super) fn youtube_id(url: &Url) -> Option<String> {
     }
     path_regex(url, r"^/(?:shorts|embed|live)/([\w-]+)")
 }
-pub(super) async fn youtube(
+pub(super) async fn summarize(
     fetcher: &Summarizer,
     url: &Url,
     lang: Option<&str>,

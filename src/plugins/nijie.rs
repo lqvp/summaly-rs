@@ -1,6 +1,6 @@
-use super::*;
+use super::common::*;
 
-pub(super) async fn nijie(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
+pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
     let fetched = fetcher
         .fetch_text(url, None, "text/html", "Mozilla/5.0", true)
         .await?;
