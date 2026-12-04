@@ -13,7 +13,6 @@ pub(super) fn video_id(url: &Url) -> Option<String> {
     }
     segments
         .iter()
-        .rev()
         .find(|segment| segment.chars().all(|ch| ch.is_ascii_digit()))
         .map(|segment| segment.to_string())
 }
@@ -78,6 +77,14 @@ mod tests {
         assert_eq!(
             video_id(&Url::parse("https://vimeo.com/album/123456/video/76979871").unwrap())
                 .as_deref(),
+            Some("76979871")
+        );
+    }
+
+    #[test]
+    fn ignores_numeric_unlisted_hash() {
+        assert_eq!(
+            video_id(&Url::parse("https://vimeo.com/76979871/123456789").unwrap()).as_deref(),
             Some("76979871")
         );
     }
