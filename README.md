@@ -24,12 +24,11 @@ mei23/summaly のプラグイン構成を参考にしつつ、サイト別モジ
 | `amazon` | 商品ページの現行markup | 商品名、説明、高解像度画像、画像バリアント、ASIN |
 | `youtube` | 公式oEmbed + watchページのplayer response | embed player、詳細description、再生数、動画長、keywords |
 | `spotify` | 公式oEmbed | embed player、entity type/id、サムネイル寸法 |
-| `iwara` | 現行 `api.iwara.tv` | 本文、サムネイル、作者、rating、tags、再生数など |
+| `soundcloud` | 公式oEmbed | embed player、作者、説明、サムネイル |
+| `apple_music` | Apple Music oEmbed + 商品ページmetadata | embed player、作者、country/type/id、サムネイル |
 | `dlsite` | 商品ページ + schema.org Product JSON-LD | サークル、価格、評価、商品画像一覧、work/announce補正 |
-| `nijie` | schema.org ImageObject JSON-LD | 画像URL、作者、寸法、投稿日時、sensitive |
-| `komiflo` | 現行 `api.komiflo.com` | 表紙、ページ情報、likes、sensitive |
 
-XやIwaraなどはサイト側の仕様変更で失敗することがあります。サイト別モジュールが失敗した場合は通常のHTML抽出へフォールバックします。
+XやYouTubeなどはサイト側の仕様変更で失敗することがあります。サイト別モジュールが失敗した場合は通常のHTML抽出へフォールバックします。
 
 ## 実行
 

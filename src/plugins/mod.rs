@@ -1,9 +1,8 @@
 mod amazon;
+mod apple_music;
 mod common;
 mod dlsite;
-mod iwara;
-mod komiflo;
-mod nijie;
+mod soundcloud;
 mod spotify;
 mod wikipedia;
 mod x;
@@ -31,17 +30,14 @@ pub(crate) async fn summarize(
     if host_matches(url, "open.spotify.com") {
         return Some(spotify::summarize(fetcher, url).await);
     }
-    if host_matches(url, "iwara.tv") && iwara::video_id(url).is_some() {
-        return Some(iwara::summarize(fetcher, url).await);
+    if host_matches(url, "soundcloud.com") && soundcloud::is_content(url) {
+        return Some(soundcloud::summarize(fetcher, url).await);
     }
-    if host_matches(url, "komiflo.com") && komiflo::komiflo_id(url).is_some() {
-        return Some(komiflo::summarize(fetcher, url).await);
+    if host_matches(url, "music.apple.com") && apple_music::content_parts(url).is_some() {
+        return Some(apple_music::summarize(fetcher, url, lang).await);
     }
     if host_matches(url, "dlsite.com") && dlsite::product_id(url).is_some() {
         return Some(dlsite::summarize(fetcher, url, lang).await);
-    }
-    if host_matches(url, "nijie.info") && nijie::view_id(url).is_some() {
-        return Some(nijie::summarize(fetcher, url).await);
     }
     if host_matches(url, "wikipedia.org") && url.path().starts_with("/wiki/") {
         return Some(wikipedia::summarize(fetcher, url).await);

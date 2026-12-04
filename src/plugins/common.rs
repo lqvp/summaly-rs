@@ -55,6 +55,13 @@ pub(super) fn summary(url: &Url, title: Option<String>) -> Summary {
         ..Summary::default()
     }
 }
+pub(super) fn html_text(html: &str) -> String {
+    Html::parse_fragment(html)
+        .root_element()
+        .text()
+        .collect::<String>()
+}
+
 pub(super) fn json_ld(html: &str, kind: &str) -> Option<Value> {
     let document = Html::parse_document(html);
     let selector = Selector::parse(r#"script[type="application/ld+json"]"#).ok()?;

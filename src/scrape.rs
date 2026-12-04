@@ -429,8 +429,8 @@ pub(crate) fn parse_oembed_iframe(
         .value()
         .attr("allow")
         .unwrap_or_default()
-        .split([';', ' '])
-        .map(str::trim)
+        .split(';')
+        .filter_map(|feature| feature.split_whitespace().next())
         .filter(|value| !value.is_empty() && !ignored_list.contains(value))
         .map(str::to_string)
         .collect();
@@ -656,7 +656,10 @@ fn is_sensitive(document: &Html, headers: &HeaderMap) -> bool {
 }
 
 fn json_u32(value: &serde_json::Value) -> Option<u32> {
-    value.as_u64().and_then(|value| u32::try_from(value).ok())
+    value
+        .as_u64()
+        .or_else(|| value.as_str()?.parse::<u64>().ok())
+        .and_then(|value| u32::try_from(value).ok())
 }
 
 pub(crate) fn non_empty(value: String) -> Option<String> {
@@ -733,6 +736,26 @@ mod tests {
                 .allow
                 .iter()
                 .any(|permission| permission == "fullscreen")
+        );
+    }
+    #[test]
+    fn accepts_oembed_permission_allowlists_and_numeric_string_dimensions() {
+        let player = parse_oembed_iframe(
+            r#"<iframe src="https://embed.music.apple.com/us/album/thriller/269572838" height="450" allow="autoplay *; encrypted-media *; fullscreen *; clipboard-write"></iframe>"#,
+            Some(&serde_json::json!("660")),
+            Some(&serde_json::json!("450")),
+        )
+        .unwrap();
+        assert_eq!(player.width, Some(660));
+        assert_eq!(player.height, Some(450));
+        assert_eq!(
+            player.allow,
+            vec![
+                "autoplay",
+                "encrypted-media",
+                "fullscreen",
+                "clipboard-write"
+            ]
         );
     }
 }
