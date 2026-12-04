@@ -70,6 +70,7 @@ pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result
     result.sitename = Some("TikTok".into());
     result.player = player;
     result.medias = thumbnail.map(|v| vec![v]);
+    result.cache_max_age = Some(86400);
     result.extra = extra(detail.into_iter().collect());
     result.sanitize_urls();
     Ok(result)

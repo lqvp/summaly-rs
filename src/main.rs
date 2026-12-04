@@ -66,11 +66,11 @@ async fn summary_handler(
         .await
     {
         Ok(summary) => {
+            let max_age = summary.cache_max_age.unwrap_or(604800);
             let mut response = Json(summary).into_response();
-            response.headers_mut().insert(
-                CACHE_CONTROL,
-                HeaderValue::from_static("public, max-age=604800"),
-            );
+            if let Ok(value) = HeaderValue::from_str(&format!("public, max-age={max_age}")) {
+                response.headers_mut().insert(CACHE_CONTROL, value);
+            }
             response
         }
         Err(error) => {

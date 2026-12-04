@@ -24,6 +24,8 @@ pub struct Summary {
     pub activity_pub: Option<String>,
     pub fediverse_creator: Option<String>,
     pub url: String,
+    #[serde(skip)]
+    pub cache_max_age: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub medias: Option<Vec<String>>,
     #[serde(flatten)]

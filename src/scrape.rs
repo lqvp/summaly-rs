@@ -384,6 +384,7 @@ pub fn parse_general(url: &Url, body: &str, headers: &HeaderMap) -> Option<Summa
         activity_pub,
         fediverse_creator,
         url: url.to_string(),
+        cache_max_age: None,
         medias: None,
         extra,
     })
