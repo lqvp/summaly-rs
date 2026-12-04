@@ -1,6 +1,5 @@
 use crate::{
     config::Config,
-    plugin::PluginRunner,
     summary::{Player, Summary},
 };
 use anyhow::{Context, anyhow};
@@ -21,13 +20,11 @@ use url::Url;
 #[derive(Clone)]
 pub struct Summarizer {
     config: Config,
-    plugins: PluginRunner,
 }
 
 impl Summarizer {
     pub fn new(config: Config) -> anyhow::Result<Self> {
-        let plugins = PluginRunner::new(config.plugins.clone())?;
-        Ok(Self { config, plugins })
+        Ok(Self { config })
     }
 
     fn pinned_client(
@@ -54,8 +51,11 @@ impl Summarizer {
         let url = Url::parse(input_url).context("invalid URL")?;
         validate_public_target(&url, self.config.allow_private_networks).await?;
 
-        if let Some(summary) = self.plugins.run_pre(&url, lang).await {
-            return Ok(summary);
+        if let Some(result) = crate::plugins::summarize(self, &url, lang).await {
+            match result {
+                Ok(summary) => return Ok(summary),
+                Err(error) => tracing::warn!(%url, %error, "built-in site module failed"),
+            }
         }
 
         let fetched = self.fetch_html(&url, lang).await?;
@@ -63,12 +63,8 @@ impl Summarizer {
             .ok_or_else(|| anyhow!("failed summarize"))?;
         summary.url = fetched.final_url.to_string();
 
-        let summary = self
-            .enrich_oembed_and_icon(&fetched.final_url, summary)
-            .await;
         let mut summary = self
-            .plugins
-            .run_post(&fetched.final_url, lang, summary)
+            .enrich_oembed_and_icon(&fetched.final_url, summary)
             .await;
         summary.sanitize_urls();
         Ok(summary)
@@ -97,6 +93,24 @@ impl Summarizer {
     }
 
     async fn fetch_html(&self, url: &Url, lang: Option<&str>) -> anyhow::Result<FetchedPage> {
+        self.fetch_text(
+            url,
+            lang,
+            "text/html,application/xhtml+xml",
+            &self.config.user_agent.clone(),
+            self.config.follow_redirects,
+        )
+        .await
+    }
+
+    pub(crate) async fn fetch_text(
+        &self,
+        url: &Url,
+        lang: Option<&str>,
+        accept: &str,
+        user_agent: &str,
+        follow_redirects: bool,
+    ) -> anyhow::Result<FetchedPage> {
         let mut current = url.clone();
         for redirect_count in 0..=10 {
             let addresses =
@@ -105,15 +119,15 @@ impl Summarizer {
 
             let mut request = client
                 .get(current.clone())
-                .header(ACCEPT, "text/html,application/xhtml+xml")
-                .header(USER_AGENT, &self.config.user_agent);
+                .header(ACCEPT, accept)
+                .header(USER_AGENT, user_agent);
             if let Some(lang) = valid_lang(lang) {
                 request = request.header(ACCEPT_LANGUAGE, lang);
             }
 
             let response = request.send().await?;
             let status = response.status();
-            if status.is_redirection() && self.config.follow_redirects {
+            if status.is_redirection() && follow_redirects {
                 let Some(location) = response.headers().get(reqwest::header::LOCATION) else {
                     return Err(anyhow!("redirect without location"));
                 };
@@ -229,14 +243,17 @@ impl Summarizer {
     }
 }
 
-struct FetchedPage {
-    final_url: Url,
-    headers: HeaderMap,
-    body: String,
+pub(crate) struct FetchedPage {
+    pub(crate) final_url: Url,
+    pub(crate) headers: HeaderMap,
+    pub(crate) body: String,
 }
 
 pub fn parse_general(url: &Url, body: &str, headers: &HeaderMap) -> Option<Summary> {
     let document = Html::parse_document(body);
+    let base_url = attr_content(&document, "base[href]", "href")
+        .and_then(|href| url.join(&href).ok())
+        .unwrap_or_else(|| url.clone());
     let twitter_card = meta_content(&document, "twitter:card");
 
     let mut title = first_non_empty([
@@ -257,7 +274,7 @@ pub fn parse_general(url: &Url, body: &str, headers: &HeaderMap) -> Option<Summa
             "href",
         ),
     ])
-    .and_then(|value| resolve_url(url, &value));
+    .and_then(|value| resolve_url(&base_url, &value));
 
     let thumbnail_style = match twitter_card.as_deref() {
         Some("summary_large_image") => Some("summary_large_image".into()),
@@ -279,7 +296,7 @@ pub fn parse_general(url: &Url, body: &str, headers: &HeaderMap) -> Option<Summa
             meta_content(&document, "og:video:url"),
         ])
     }
-    .and_then(|value| resolve_url(url, &value));
+    .and_then(|value| resolve_url(&base_url, &value));
 
     let player_width = first_non_empty([
         meta_content(&document, "twitter:player:width"),
@@ -313,14 +330,14 @@ pub fn parse_general(url: &Url, body: &str, headers: &HeaderMap) -> Option<Summa
         attr_content(&document, r#"link[rel="icon"]"#, "href"),
     ])
     .unwrap_or_else(|| "/favicon.ico".into());
-    let icon = resolve_url(url, &favicon);
+    let icon = resolve_url(&base_url, &favicon);
 
     let activity_pub = attr_content(
         &document,
         r#"link[rel="alternate"][type="application/activity+json"]"#,
         "href",
     )
-    .and_then(|value| resolve_url(url, &value));
+    .and_then(|value| resolve_url(&base_url, &value));
     let fediverse_creator = meta_content_exact_name(&document, "fediverse:creator");
     let sensitive = is_sensitive(&document, headers);
 
@@ -332,7 +349,14 @@ pub fn parse_general(url: &Url, body: &str, headers: &HeaderMap) -> Option<Summa
     let mut extra = serde_json::Map::new();
     if let Some(oembed) = attr_content(&document, r#"link[type="application/json+oembed"]"#, "href")
     {
-        extra.insert("__oembedUrl".into(), oembed.into());
+        extra.insert(
+            "__oembedUrl".into(),
+            base_url
+                .join(&oembed)
+                .ok()
+                .map(|url| url.to_string())
+                .into(),
+        );
     }
 
     Some(Summary {
@@ -361,7 +385,7 @@ pub fn parse_general(url: &Url, body: &str, headers: &HeaderMap) -> Option<Summa
     })
 }
 
-fn parse_oembed_iframe(
+pub(crate) fn parse_oembed_iframe(
     html: &str,
     fallback_width: Option<&serde_json::Value>,
     fallback_height: Option<&serde_json::Value>,
@@ -480,11 +504,13 @@ async fn validate_public_target(
     if allow_private_networks {
         return Ok(Vec::new());
     }
-    let host = url
-        .host_str()
-        .ok_or_else(|| anyhow!("URL host is required"))?;
     let port = url.port_or_known_default().unwrap_or(443);
-    let addresses: Vec<_> = tokio::net::lookup_host((host, port)).await?.collect();
+    let addresses: Vec<_> = match url.host() {
+        Some(url::Host::Ipv4(ip)) => vec![std::net::SocketAddr::new(ip.into(), port)],
+        Some(url::Host::Ipv6(ip)) => vec![std::net::SocketAddr::new(ip.into(), port)],
+        Some(url::Host::Domain(host)) => tokio::net::lookup_host((host, port)).await?.collect(),
+        None => return Err(anyhow!("URL host is required")),
+    };
     if addresses.is_empty() {
         return Err(anyhow!("host did not resolve"));
     }
@@ -507,7 +533,10 @@ fn validate_url_scheme(url: &Url) -> anyhow::Result<()> {
 fn is_public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => is_public_ipv4(ip),
-        IpAddr::V6(ip) => is_public_ipv6(ip),
+        IpAddr::V6(ip) => ip
+            .to_ipv4_mapped()
+            .map(is_public_ipv4)
+            .unwrap_or_else(|| is_public_ipv6(ip)),
     }
 }
 
@@ -542,18 +571,18 @@ fn valid_lang(lang: Option<&str>) -> Option<&str> {
     })
 }
 
-fn meta_content(document: &Html, key: &str) -> Option<String> {
+pub(crate) fn meta_content(document: &Html, key: &str) -> Option<String> {
     first_non_empty([
         attr_content(document, &format!(r#"meta[property="{key}"]"#), "content"),
         attr_content(document, &format!(r#"meta[name="{key}"]"#), "content"),
     ])
 }
 
-fn meta_content_exact_name(document: &Html, key: &str) -> Option<String> {
+pub(crate) fn meta_content_exact_name(document: &Html, key: &str) -> Option<String> {
     attr_content(document, &format!(r#"meta[name="{key}"]"#), "content")
 }
 
-fn attr_content(document: &Html, selector: &str, attr: &str) -> Option<String> {
+pub(crate) fn attr_content(document: &Html, selector: &str, attr: &str) -> Option<String> {
     let selector = Selector::parse(selector).ok()?;
     document
         .select(&selector)
@@ -563,7 +592,7 @@ fn attr_content(document: &Html, selector: &str, attr: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn element_text(document: &Html, selector: &str) -> Option<String> {
+pub(crate) fn element_text(document: &Html, selector: &str) -> Option<String> {
     let selector = Selector::parse(selector).ok()?;
     document
         .select(&selector)
@@ -571,7 +600,7 @@ fn element_text(document: &Html, selector: &str) -> Option<String> {
         .map(|element| element.text().collect::<String>())
 }
 
-fn first_non_empty(values: impl IntoIterator<Item = Option<String>>) -> Option<String> {
+pub(crate) fn first_non_empty(values: impl IntoIterator<Item = Option<String>>) -> Option<String> {
     values
         .into_iter()
         .flatten()
@@ -579,15 +608,15 @@ fn first_non_empty(values: impl IntoIterator<Item = Option<String>>) -> Option<S
         .find(|value| !value.is_empty())
 }
 
-fn resolve_url(base: &Url, value: &str) -> Option<String> {
+pub(crate) fn resolve_url(base: &Url, value: &str) -> Option<String> {
     base.join(value).ok().map(|url| url.to_string())
 }
 
-fn normalize_spaces(value: &str) -> String {
+pub(crate) fn normalize_spaces(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn clip(value: &str, max_chars: usize) -> String {
+pub(crate) fn clip(value: &str, max_chars: usize) -> String {
     let mut clipped: String = value.chars().take(max_chars).collect();
     if value.chars().count() > max_chars {
         clipped.push_str("...");
@@ -630,7 +659,7 @@ fn json_u32(value: &serde_json::Value) -> Option<u32> {
     value.as_u64().and_then(|value| u32::try_from(value).ok())
 }
 
-fn non_empty(value: String) -> Option<String> {
+pub(crate) fn non_empty(value: String) -> Option<String> {
     if value.is_empty() { None } else { Some(value) }
 }
 

@@ -1,5 +1,5 @@
 mod config;
-mod plugin;
+mod plugins;
 mod scrape;
 mod summary;
 

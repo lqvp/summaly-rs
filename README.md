@@ -1,8 +1,8 @@
 # summaly-rs
 
-[misskey-dev/summaly](https://github.com/misskey-dev/summaly) 互換の軽量サマリープロキシです。Rust製の単一バイナリが通常のOpenGraph/Twitter Card/oEmbed抽出を行い、サイト別の詳細抽出は外部プロセス型プラグインへ委譲します。
+[misskey-dev/summaly](https://github.com/misskey-dev/summaly) 互換の軽量サマリープロキシです。Rust製の単一バイナリが通常のOpenGraph/Twitter Card/oEmbed抽出を行い、サイト別の詳細抽出はRust内蔵のサイト別モジュールで補強します。
 
-mei23/summaly のプラグイン構成を参考にしつつ、同梱プラグインは現行サイト/API向けに書き直しています。
+mei23/summaly のプラグイン構成を参考にしつつ、サイト別モジュールは現行サイト/API向けに実装しています。
 
 ## 特徴
 
@@ -13,11 +13,11 @@ mei23/summaly のプラグイン構成を参考にしつつ、同梱プラグイ
 - OpenGraph / Twitter Card / oEmbed / ActivityPub alternate / fediverse:creator の抽出
 - iframe permissionの検証付きoEmbed player抽出
 - リダイレクトごとのhttp/https・公開IP検証、検証済みアドレスへのDNSピン留め、レスポンスサイズ上限
-- 外部プロセス型プラグイン。プラグインはPython/Rust/Go/Nodeなど任意言語で書けます
+- サイト別処理はRust製単一バイナリに内蔵。外部プロセスやPython runtimeは不要です
 
-## 同梱プラグイン
+## 内蔵サイト別モジュール
 
-| プラグイン | 方式 | 主な追加情報 |
+| モジュール | 方式 | 主な追加情報 |
 | --- | --- | --- |
 | `x` | X/Twitter syndication API | 本文、画像一覧、作者、いいね/返信数、動画情報 |
 | `wikipedia` | MediaWiki Action API | 要約、ページ画像、canonical URL |
@@ -29,7 +29,7 @@ mei23/summaly のプラグイン構成を参考にしつつ、同梱プラグイ
 | `nijie` | schema.org ImageObject JSON-LD | 画像URL、作者、寸法、投稿日時、sensitive |
 | `komiflo` | 現行 `api.komiflo.com` | 表紙、ページ情報、likes、sensitive |
 
-XやIwaraなどはサイト側の仕様変更で失敗することがあります。preプラグインが失敗した場合は通常のHTML抽出へフォールバックします。
+XやIwaraなどはサイト側の仕様変更で失敗することがあります。サイト別モジュールが失敗した場合は通常のHTML抽出へフォールバックします。
 
 ## 実行
 
@@ -83,66 +83,6 @@ services:
 
 `allowPrivateNetworks` はローカルテスト専用です。公開サービスでは有効にしないでください。
 
-## プラグイン設定
-
-```yaml
-plugins:
-  - name: x
-    command: ./plugins/x.py
-    hosts:
-      - x.com
-      - twitter.com
-    phase: pre
-    timeoutMs: 10000
-```
-
-- `command`: 実行ファイル。相対パスは設定ファイルの位置基準で解決されます
-- `hosts`: 完全一致またはサブドメイン一致。先頭 `www.` は正規化されます
-- `pathPattern`: 必要ならURL pathに適用する正規表現
-- `phase`: `pre`, `post`, `both`
-  - `pre`: 通常抽出の前に実行。成功すればその結果を返します
-  - `post`: 通常抽出後に実行。返されたフィールドだけをマージします
-  - `both`: 両方で候補にします
-- `timeoutMs`: プラグインの実行制限時間
-
-## プラグインプロトコル
-
-プラグインはstdinでJSONを受け取り、stdoutへJSONを1回返します。stderrと非ゼロ終了は失敗として扱われ、coreは安全側へフォールバックします。
-
-入力:
-
-```json
-{
-  "url": "https://example.com/post/1",
-  "lang": "ja-JP",
-  "phase": "post",
-  "summary": {
-    "title": "既存の抽出結果",
-    "player": {"url": null, "width": null, "height": null, "allow": []},
-    "sensitive": false,
-    "url": "https://example.com/post/1"
-  }
-}
-```
-
-`pre` では `summary` がありません。`post` では変更したいキーだけ返せます。`extra` オブジェクトは再帰的にマージされます。
-
-出力例:
-
-```json
-{
-  "thumbnail": "https://example.com/image.jpg",
-  "sensitive": true,
-  "medias": ["https://example.com/image.jpg"],
-  "extra": {
-    "author": {"name": "example"},
-    "stats": {"likes": 10}
-  }
-}
-```
-
-URL系フィールドはhttp/https以外が除去されます。HTML/APIの取得はプラグイン側で行ってください。プラグインがクラッシュしてもcoreプロセスには影響しません。
-
 ## レスポンス例
 
 ```json
@@ -171,5 +111,4 @@ URL系フィールドはhttp/https以外が除去されます。HTML/APIの取�
 cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo test
-python3 -m py_compile plugins/*.py
 ```

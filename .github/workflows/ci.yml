@@ -12,17 +12,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
       - name: Check formatting
         run: cargo fmt --check
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Rust tests
         run: cargo test --locked
-      - name: Python plugin syntax
-        run: python3 -m py_compile plugins/*.py
 
   docker:
     runs-on: ubuntu-latest
