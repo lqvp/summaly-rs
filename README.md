@@ -86,6 +86,14 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
+### 初回のghcr公開
+
+GitHub Packagesは初回publish時にpackageをprivateで作ります。最初のworkflowでanonymous access checkが失敗したら、GitHub Packagesの `summaly-rs` → **Package settings** → **Change visibility** で **Public** に変更し、workflowをrerunしてください。その後、認証情報のない環境で次が成功することを確認してください。
+
+```sh
+docker pull ghcr.io/lqvp/summaly-rs:latest
+```
+
 Release binaryの展開例:
 
 ```sh

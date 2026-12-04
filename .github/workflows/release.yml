@@ -82,3 +82,22 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           provenance: false
+      - name: Verify anonymous GHCR access
+        shell: bash
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          image="$(printf '%s\n' "$IMAGE_TAGS" | sed '/^$/d' | head -n1)"
+          if [[ -z "$image" ]]; then
+            echo "No image tag was generated" >&2
+            exit 1
+          fi
+          anonymous_config="$(mktemp -d)"
+          trap 'rm -rf "$anonymous_config"' EXIT
+          if ! DOCKER_CONFIG="$anonymous_config" docker manifest inspect "$image" >/dev/null; then
+            echo "GHCR package is not publicly readable: $image" >&2
+            echo "On the first publish, open the summaly-rs package settings in GitHub Packages," >&2
+            echo "change visibility to Public, then rerun this workflow." >&2
+            exit 1
+          fi
