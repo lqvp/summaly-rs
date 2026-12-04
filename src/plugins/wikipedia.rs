@@ -1,5 +1,17 @@
 use super::common::*;
 
+pub(super) fn article_title(url: &Url) -> anyhow::Result<String> {
+    let title = url
+        .path()
+        .strip_prefix("/wiki/")
+        .filter(|v| !v.is_empty())
+        .context("not an article")?;
+    Ok(percent_encoding::percent_decode_str(title)
+        .decode_utf8()
+        .context("invalid article title encoding")?
+        .into_owned())
+}
+
 pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
     let host = url.host_str().context("host is required")?;
     let lang = host
@@ -7,14 +19,7 @@ pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result
         .next()
         .filter(|v| !v.is_empty() && *v != "www")
         .context("language subdomain is missing")?;
-    let title = url
-        .path()
-        .strip_prefix("/wiki/")
-        .filter(|v| !v.is_empty())
-        .context("not an article")?;
-    let title = percent_encoding::percent_decode_str(title)
-        .decode_utf8()
-        .context("invalid article title encoding")?;
+    let title = article_title(url)?;
     let mut api = Url::parse(&format!("https://{lang}.wikipedia.org/w/api.php"))?;
     api.query_pairs_mut().extend_pairs([
         ("format", "json"),
@@ -27,7 +32,7 @@ pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result
         ("redirects", "1"),
         ("piprop", "thumbnail"),
         ("pithumbsize", "640"),
-        ("titles", title.as_ref()),
+        ("titles", title.as_str()),
     ]);
     let data = fetch_json(fetcher, &api, "Mozilla/5.0").await?;
     let page = data
@@ -63,4 +68,20 @@ pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result
     result.extra = extra(detail.into_iter().collect());
     result.sanitize_urls();
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_percent_encoded_article_title() {
+        let url = Url::parse("https://ja.wikipedia.org/wiki/Rust_(%E3%83%97%E3%83%AD%E3%82%B0%E3%83%A9%E3%83%9F%E3%83%B3%E3%82%B0%E8%A8%80%E8%AA%9E)").unwrap();
+        assert_eq!(article_title(&url).unwrap(), "Rust_(プログラミング言語)");
+    }
+
+    #[test]
+    fn rejects_non_article_pages() {
+        assert!(article_title(&Url::parse("https://ja.wikipedia.org/wiki/").unwrap()).is_err());
+    }
 }

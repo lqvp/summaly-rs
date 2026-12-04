@@ -84,3 +84,21 @@ pub(super) async fn summarize(
     result.sanitize_urls();
     Ok(result)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_status_id() {
+        let url = Url::parse("https://x.com/jack/status/20").unwrap();
+        assert_eq!(tweet_id(&url).as_deref(), Some("20"));
+        let legacy = Url::parse("https://twitter.com/jack/statuses/20").unwrap();
+        assert_eq!(tweet_id(&legacy).as_deref(), Some("20"));
+    }
+
+    #[test]
+    fn rejects_profile_urls() {
+        assert!(tweet_id(&Url::parse("https://x.com/jack").unwrap()).is_none());
+    }
+}

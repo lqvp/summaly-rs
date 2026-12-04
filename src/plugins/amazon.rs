@@ -19,10 +19,12 @@ pub(super) fn is_amazon(url: &Url) -> bool {
     .iter()
     .any(|domain| host_matches(url, domain))
 }
+pub(super) fn product_id(url: &Url) -> Option<String> {
+    path_regex(url, r"/(?:dp|gp/product)/([A-Z0-9]{10})").map(|id| id.to_uppercase())
+}
+
 pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
-    let asin = path_regex(url, r"/(?:dp|gp/product)/([A-Z0-9]{10})")
-        .context("not an Amazon product")?
-        .to_uppercase();
+    let asin = product_id(url).context("not an Amazon product")?;
     let ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
     let fetched = fetcher
         .fetch_text(url, Some("ja-JP"), "text/html", ua, true)
@@ -117,4 +119,27 @@ pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result
     result.extra = extra(detail.into_iter().collect());
     result.sanitize_urls();
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_amazon_product_urls() {
+        let url = Url::parse("https://www.amazon.co.jp/dp/4297138581").unwrap();
+        assert!(is_amazon(&url));
+        assert_eq!(product_id(&url).as_deref(), Some("4297138581"));
+
+        let url = Url::parse("https://amazon.com/gp/product/B0ABCDEF12").unwrap();
+        assert_eq!(product_id(&url).as_deref(), Some("B0ABCDEF12"));
+    }
+
+    #[test]
+    fn rejects_non_amazon_or_non_product_urls() {
+        assert!(!is_amazon(
+            &Url::parse("https://example.com/dp/4297138581").unwrap()
+        ));
+        assert!(product_id(&Url::parse("https://www.amazon.co.jp/").unwrap()).is_none());
+    }
 }

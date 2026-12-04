@@ -74,3 +74,34 @@ pub(super) async fn summarize(
     result.sanitize_urls();
     Ok(result)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_watch_and_short_url_ids() {
+        assert_eq!(
+            youtube_id(&Url::parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ").unwrap())
+                .as_deref(),
+            Some("dQw4w9WgXcQ")
+        );
+        assert_eq!(
+            youtube_id(&Url::parse("https://youtu.be/dQw4w9WgXcQ").unwrap()).as_deref(),
+            Some("dQw4w9WgXcQ")
+        );
+    }
+
+    #[test]
+    fn extracts_shorts_embed_and_live_ids() {
+        for path in ["shorts", "embed", "live"] {
+            let url = Url::parse(&format!("https://www.youtube.com/{path}/abc-def_123")).unwrap();
+            assert_eq!(youtube_id(&url).as_deref(), Some("abc-def_123"));
+        }
+    }
+
+    #[test]
+    fn rejects_channel_urls() {
+        assert!(youtube_id(&Url::parse("https://www.youtube.com/@YouTube").unwrap()).is_none());
+    }
+}

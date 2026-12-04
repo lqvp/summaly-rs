@@ -1,7 +1,11 @@
 use super::common::*;
 
+pub(super) fn video_id(url: &Url) -> Option<String> {
+    path_regex(url, r"^/videos?/([A-Za-z0-9]+)")
+}
+
 pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result<Summary> {
-    let id = path_regex(url, r"^/videos?/([A-Za-z0-9]+)").context("not an Iwara video")?;
+    let id = video_id(url).context("not an Iwara video")?;
     let api = Url::parse(&format!("https://api.iwara.tv/video/{id}"))?;
     let data = fetch_json(fetcher, &api, "Discordbot").await?;
     if let Some(message) = js(&data, "message") {
@@ -78,4 +82,26 @@ pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result
     result.extra = extra(detail.into_iter().collect());
     result.sanitize_urls();
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_video_id() {
+        assert_eq!(
+            video_id(&Url::parse("https://www.iwara.tv/videos/tO9eIw87DEhL7Z").unwrap()).as_deref(),
+            Some("tO9eIw87DEhL7Z")
+        );
+        assert_eq!(
+            video_id(&Url::parse("https://www.iwara.tv/video/abc123").unwrap()).as_deref(),
+            Some("abc123")
+        );
+    }
+
+    #[test]
+    fn rejects_profile_urls() {
+        assert!(video_id(&Url::parse("https://www.iwara.tv/profile/user").unwrap()).is_none());
+    }
 }

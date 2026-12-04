@@ -1,12 +1,15 @@
 use super::common::*;
 
+pub(super) fn product_id(url: &Url) -> Option<String> {
+    path_regex(url, r"/product_id/([A-Z]{2}\d+)")
+}
+
 pub(super) async fn summarize(
     fetcher: &Summarizer,
     url: &Url,
     lang: Option<&str>,
 ) -> anyhow::Result<Summary> {
-    let product_id =
-        path_regex(url, r"/product_id/([A-Z]{2}\d+)").context("not a DLsite product")?;
+    let product_id = product_id(url).context("not a DLsite product")?;
     let language = Some(lang.unwrap_or("ja-JP"));
     let fetched = match fetcher
         .fetch_text(url, language, "text/html", "Mozilla/5.0", true)
@@ -85,4 +88,22 @@ pub(super) async fn summarize(
     result.extra = extra(detail.into_iter().collect());
     result.sanitize_urls();
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_product_id() {
+        let url =
+            Url::parse("https://www.dlsite.com/home/work/=/product_id/RJ01760999.html").unwrap();
+        assert_eq!(product_id(&url).as_deref(), Some("RJ01760999"));
+    }
+
+    #[test]
+    fn rejects_non_product_pages() {
+        let url = Url::parse("https://www.dlsite.com/home/").unwrap();
+        assert!(product_id(&url).is_none());
+    }
 }

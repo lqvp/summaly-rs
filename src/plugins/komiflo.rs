@@ -70,3 +70,25 @@ pub(super) async fn summarize(fetcher: &Summarizer, url: &Url) -> anyhow::Result
     result.sanitize_urls();
     Ok(result)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_comic_id_from_hash_router_urls() {
+        let url = Url::parse("https://komiflo.com/#!/comics/1").unwrap();
+        assert_eq!(komiflo_id(&url).as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn extracts_comic_id_from_plain_paths() {
+        let url = Url::parse("https://komiflo.com/comics/123").unwrap();
+        assert_eq!(komiflo_id(&url).as_deref(), Some("123"));
+    }
+
+    #[test]
+    fn rejects_non_comic_urls() {
+        assert!(komiflo_id(&Url::parse("https://komiflo.com/").unwrap()).is_none());
+    }
+}
