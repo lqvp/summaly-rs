@@ -21,6 +21,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl
+      - name: Install musl toolchain
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools musl-dev
       - name: Build static binary
         run: cargo build --release --locked --target x86_64-unknown-linux-musl
       - name: Package binary
