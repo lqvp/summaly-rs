@@ -52,6 +52,15 @@ Misskey系の `summalyProxy` には通常 `http://127.0.0.1:3000/` を指定し�
 
 ## Docker
 
+ghcr.io公開イメージを使えます。`latest` は `master` 追従、tag付きReleaseでは `v0.1.0` / `0.1.0` / `0.1` も公開されます。
+
+```sh
+docker pull ghcr.io/lqvp/summaly-rs:latest
+docker run --rm -p 127.0.0.1:3000:3000 ghcr.io/lqvp/summaly-rs:latest
+```
+
+ローカルbuild:
+
 ```sh
 docker build -t summaly-rs .
 docker run --rm -p 127.0.0.1:3000:3000 summaly-rs
@@ -62,10 +71,26 @@ Compose例:
 ```yaml
 services:
   summaly:
-    build: .
+    image: ghcr.io/lqvp/summaly-rs:latest
     restart: unless-stopped
     ports:
       - 127.0.0.1:3000:3000
+```
+
+## Release
+
+`v*` tagをpushすると、GitHub Releaseへstatic Linux x86_64 binaryが添付され、ghcr.ioへlinux/amd64 Docker imageが公開されます。
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Release binaryの展開例:
+
+```sh
+tar -xzf summaly-rs-*-x86_64-unknown-linux-musl.tar.gz
+./summaly-rs --config summaly.yml
 ```
 
 ## 設定
