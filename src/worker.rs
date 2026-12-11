@@ -44,7 +44,7 @@ pub async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .and_then(|value| value.parse().ok())
         .unwrap_or(DEFAULT_ERROR_CACHE_TTL);
     let cache_key = cache_key(&target, lang.as_deref());
-    let cache = Cache::default();
+    let cache = Cache::open("summaly-rs".to_string()).await;
 
     if cache_enabled && let Some(cached) = cache.get(cache_key.clone(), true).await? {
         let cached_status = cached
@@ -138,13 +138,19 @@ fn finish_response(response: Response, head_only: bool) -> Result<Response> {
 }
 
 fn cache_key(target: &str, lang: Option<&str>) -> String {
+    let normalized_target = Url::parse(target)
+        .map(|mut url| {
+            url.set_fragment(None);
+            url.to_string()
+        })
+        .unwrap_or_else(|_| target.to_string());
     let mut key = Url::parse("https://summaly-rs.cache/").expect("static cache URL must parse");
     {
         let mut query = key.query_pairs_mut();
         query.append_pair("v", "1");
-        query.append_pair("url", target);
+        query.append_pair("url", &normalized_target);
         if let Some(lang) = lang {
-            query.append_pair("lang", lang);
+            query.append_pair("lang", &lang.to_ascii_lowercase());
         }
     }
     key.to_string()

@@ -89,7 +89,11 @@ impl Summarizer {
         let response = request.send().await?;
         let status = response.status().as_u16();
         let headers = response.headers().clone();
-        let body = read_body_limited(response, limit).await?;
+        let body = if (200..300).contains(&status) {
+            read_body_limited(response, limit).await?
+        } else {
+            Vec::new()
+        };
         Ok(TransportResponse {
             status,
             headers,
@@ -142,7 +146,11 @@ impl Summarizer {
             .map_err(|error| anyhow!(error.to_string()))?;
         let status = response.status_code();
         let headers = worker_headers_to_http(response.headers());
-        let body = read_worker_body_limited(&mut response, limit).await?;
+        let body = if (200..300).contains(&status) {
+            read_worker_body_limited(&mut response, limit).await?
+        } else {
+            Vec::new()
+        };
         Ok(TransportResponse {
             status,
             headers,
