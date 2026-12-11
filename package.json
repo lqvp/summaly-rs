@@ -1,0 +1,12 @@
+{
+  "name": "summaly-rs-worker",
+  "private": true,
+  "scripts": {
+    "worker:dev": "wrangler dev",
+    "worker:deploy": "wrangler deploy",
+    "worker:check": "wrangler deploy --dry-run"
+  },
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  }
+}

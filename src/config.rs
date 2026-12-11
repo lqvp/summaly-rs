@@ -1,4 +1,5 @@
 use serde::Deserialize;
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -40,6 +41,7 @@ impl Default for Config {
 }
 
 impl Config {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load(path: Option<&Path>) -> anyhow::Result<Self> {
         let explicit_path = path.map(Path::to_path_buf);
         let env_path = std::env::var("SUMMALY_CONFIG").ok().map(PathBuf::from);
@@ -95,7 +97,7 @@ impl Config {
     }
 }
 
-fn parse_bool(value: &str) -> anyhow::Result<bool> {
+pub(crate) fn parse_bool(value: &str) -> anyhow::Result<bool> {
     match value {
         "true" | "1" => Ok(true),
         "false" | "0" => Ok(false),

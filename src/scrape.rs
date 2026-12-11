@@ -4,18 +4,30 @@ use crate::{
 };
 use anyhow::{Context, anyhow};
 use futures_util::StreamExt;
+use http::{
+    HeaderMap,
+    header::{ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, LOCATION, USER_AGENT},
+};
 use regex::Regex;
-use reqwest::{
-    Client,
-    header::{ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, HeaderMap, USER_AGENT},
-    redirect::Policy,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use reqwest::{Client, redirect::Policy};
 use scraper::{Html, Selector};
-use std::{
-    net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    time::Duration,
-};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
 use url::Url;
+
+#[derive(Clone, Copy)]
+enum FetchMethod {
+    Get,
+    Head,
+}
+
+struct TransportResponse {
+    status: u16,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
 
 #[derive(Clone)]
 pub struct Summarizer {
@@ -27,6 +39,7 @@ impl Summarizer {
         Ok(Self { config })
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn pinned_client(
         &self,
         url: &Url,
@@ -45,6 +58,96 @@ impl Summarizer {
             builder.resolve_to_addrs(host, addresses)
         };
         Ok(builder.build()?)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn fetch_once(
+        &self,
+        url: &Url,
+        method: FetchMethod,
+        accept: Option<&str>,
+        user_agent: &str,
+        lang: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<TransportResponse> {
+        let addresses = validate_public_target(url, self.config.allow_private_networks).await?;
+        let client = self.pinned_client(url, &addresses)?;
+        let method = match method {
+            FetchMethod::Get => reqwest::Method::GET,
+            FetchMethod::Head => reqwest::Method::HEAD,
+        };
+        let mut request = client
+            .request(method, url.clone())
+            .header(USER_AGENT, user_agent);
+        if let Some(accept) = accept {
+            request = request.header(ACCEPT, accept);
+        }
+        if let Some(lang) = valid_lang(lang) {
+            request = request.header(ACCEPT_LANGUAGE, lang);
+        }
+
+        let response = request.send().await?;
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        let body = read_body_limited(response, limit).await?;
+        Ok(TransportResponse {
+            status,
+            headers,
+            body,
+        })
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    async fn fetch_once(
+        &self,
+        url: &Url,
+        method: FetchMethod,
+        accept: Option<&str>,
+        user_agent: &str,
+        lang: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<TransportResponse> {
+        validate_public_target(url, self.config.allow_private_networks).await?;
+        let headers = worker::Headers::new();
+        headers
+            .set(USER_AGENT.as_str(), user_agent)
+            .map_err(|error| anyhow!(error.to_string()))?;
+        if let Some(accept) = accept {
+            headers
+                .set(ACCEPT.as_str(), accept)
+                .map_err(|error| anyhow!(error.to_string()))?;
+        }
+        if let Some(lang) = valid_lang(lang) {
+            headers
+                .set(ACCEPT_LANGUAGE.as_str(), lang)
+                .map_err(|error| anyhow!(error.to_string()))?;
+        }
+
+        let method = match method {
+            FetchMethod::Get => worker::Method::Get,
+            FetchMethod::Head => worker::Method::Head,
+        };
+        let mut init = worker::RequestInit::new();
+        init.with_method(method)
+            .with_redirect(worker::RequestRedirect::Manual)
+            .with_headers(headers);
+        let request = worker::Request::new_with_init(url.as_str(), &init)
+            .map_err(|error| anyhow!(error.to_string()))?;
+        let signal = worker::AbortSignal::from(worker::web_sys::AbortSignal::timeout_with_u32(
+            self.config.operation_timeout_ms.min(u32::MAX as u64) as u32,
+        ));
+        let mut response = worker::Fetch::Request(request)
+            .send_with_signal(&signal)
+            .await
+            .map_err(|error| anyhow!(error.to_string()))?;
+        let status = response.status_code();
+        let headers = worker_headers_to_http(response.headers());
+        let body = read_worker_body_limited(&mut response, limit).await?;
+        Ok(TransportResponse {
+            status,
+            headers,
+            body,
+        })
     }
 
     pub async fn summarize(&self, input_url: &str, lang: Option<&str>) -> anyhow::Result<Summary> {
@@ -117,22 +220,18 @@ impl Summarizer {
     ) -> anyhow::Result<FetchedPage> {
         let mut current = url.clone();
         for redirect_count in 0..=10 {
-            let addresses =
-                validate_public_target(&current, self.config.allow_private_networks).await?;
-            let client = self.pinned_client(&current, &addresses)?;
-
-            let mut request = client
-                .get(current.clone())
-                .header(ACCEPT, accept)
-                .header(USER_AGENT, user_agent);
-            if let Some(lang) = valid_lang(lang) {
-                request = request.header(ACCEPT_LANGUAGE, lang);
-            }
-
-            let response = request.send().await?;
-            let status = response.status();
-            if status.is_redirection() && follow_redirects {
-                let Some(location) = response.headers().get(reqwest::header::LOCATION) else {
+            let response = self
+                .fetch_once(
+                    &current,
+                    FetchMethod::Get,
+                    Some(accept),
+                    user_agent,
+                    lang,
+                    self.config.content_length_limit,
+                )
+                .await?;
+            if (300..400).contains(&response.status) && follow_redirects {
+                let Some(location) = response.headers.get(LOCATION) else {
                     return Err(anyhow!("redirect without location"));
                 };
                 let location = location.to_str().context("invalid redirect location")?;
@@ -144,25 +243,22 @@ impl Summarizer {
                 continue;
             }
 
-            if !status.is_success() {
-                return Err(anyhow!("HTTP status {status}"));
+            if !(200..300).contains(&response.status) {
+                return Err(anyhow!("HTTP status {}", response.status));
             }
 
-            let final_url = response.url().clone();
+            let final_url = current.clone();
             validate_public_target(&final_url, self.config.allow_private_networks).await?;
-            let headers = response.headers().clone();
-            if self.config.content_length_required && response.content_length().is_none() {
+            let headers = response.headers;
+            let content_length = declared_content_length(&headers);
+            if self.config.content_length_required && content_length.is_none() {
                 return Err(anyhow!("content-length is required"));
             }
-            if response
-                .content_length()
-                .is_some_and(|length| length as usize > self.config.content_length_limit)
-            {
+            if content_length.is_some_and(|length| length > self.config.content_length_limit) {
                 return Err(anyhow!("content-length limit exceeded"));
             }
 
-            let body = read_body_limited(response, self.config.content_length_limit).await?;
-            let body = decode_html(&body, &headers);
+            let body = decode_html(&response.body, &headers);
             return Ok(FetchedPage {
                 final_url,
                 headers,
@@ -173,20 +269,21 @@ impl Summarizer {
     }
 
     async fn fetch_oembed_player(&self, oembed_url: &Url) -> Option<Player> {
-        let addresses = validate_public_target(oembed_url, self.config.allow_private_networks)
+        let response = self
+            .fetch_once(
+                oembed_url,
+                FetchMethod::Get,
+                None,
+                &self.config.user_agent,
+                None,
+                self.config.content_length_limit,
+            )
             .await
             .ok()?;
-        let client = self.pinned_client(oembed_url, &addresses).ok()?;
-        let response = client
-            .get(oembed_url.clone())
-            .header(USER_AGENT, &self.config.user_agent)
-            .send()
-            .await
-            .ok()?;
-        let body = read_body_limited(response, self.config.content_length_limit)
-            .await
-            .ok()?;
-        let value: serde_json::Value = serde_json::from_slice(&body).ok()?;
+        if !(200..300).contains(&response.status) {
+            return None;
+        }
+        let value: serde_json::Value = serde_json::from_slice(&response.body).ok()?;
         if value.get("version")?.as_str()? != "1.0" {
             return None;
         }
@@ -205,29 +302,26 @@ impl Summarizer {
             return false;
         };
         for redirect_count in 0..=5 {
-            let Ok(addresses) =
-                validate_public_target(&current, self.config.allow_private_networks).await
-            else {
-                return false;
-            };
-            let Ok(client) = self.pinned_client(&current, &addresses) else {
-                return false;
-            };
-            let Ok(response) = client
-                .head(current.clone())
-                .header(USER_AGENT, &self.config.user_agent)
-                .send()
+            let Ok(response) = self
+                .fetch_once(
+                    &current,
+                    FetchMethod::Head,
+                    None,
+                    &self.config.user_agent,
+                    None,
+                    self.config.content_length_limit,
+                )
                 .await
             else {
                 return false;
             };
-            if response.status().is_redirection() {
+            if (300..400).contains(&response.status) {
                 if redirect_count == 5 {
                     return false;
                 }
                 let Some(location) = response
-                    .headers()
-                    .get(reqwest::header::LOCATION)
+                    .headers
+                    .get(LOCATION)
                     .and_then(|value| value.to_str().ok())
                 else {
                     return false;
@@ -241,10 +335,63 @@ impl Summarizer {
                 current = next;
                 continue;
             }
-            return response.status().is_success();
+            return (200..300).contains(&response.status);
         }
         false
     }
+}
+
+fn declared_content_length(headers: &HeaderMap) -> Option<usize> {
+    headers
+        .get(http::header::CONTENT_LENGTH)?
+        .to_str()
+        .ok()?
+        .parse()
+        .ok()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn worker_headers_to_http(headers: &worker::Headers) -> HeaderMap {
+    let mut result = HeaderMap::new();
+    for (name, value) in headers {
+        let Ok(name) = http::header::HeaderName::from_bytes(name.as_bytes()) else {
+            continue;
+        };
+        let Ok(value) = http::header::HeaderValue::from_str(&value) else {
+            continue;
+        };
+        result.append(name, value);
+    }
+    result
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn read_worker_body_limited(
+    response: &mut worker::Response,
+    limit: usize,
+) -> anyhow::Result<Vec<u8>> {
+    let mut body = Vec::new();
+    match response.body() {
+        worker::ResponseBody::Empty => return Ok(body),
+        worker::ResponseBody::Body(bytes) => {
+            if bytes.len() > limit {
+                return Err(anyhow!("content length limit exceeded"));
+            }
+            return Ok(bytes.clone());
+        }
+        worker::ResponseBody::Stream(_) => {}
+    }
+    let mut stream = response
+        .stream()
+        .map_err(|error| anyhow!(error.to_string()))?;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| anyhow!(error.to_string()))?;
+        if body.len() + chunk.len() > limit {
+            return Err(anyhow!("content length limit exceeded"));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 pub(crate) struct FetchedPage {
@@ -459,6 +606,7 @@ pub(crate) fn parse_oembed_iframe(
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn read_body_limited(response: reqwest::Response, limit: usize) -> anyhow::Result<Vec<u8>> {
     let mut body = Vec::new();
     let mut stream = response.bytes_stream();
@@ -501,6 +649,7 @@ fn decode_html(bytes: &[u8], headers: &HeaderMap) -> String {
     encoding.decode(bytes).0.into_owned()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn validate_public_target(
     url: &Url,
     allow_private_networks: bool,
@@ -525,6 +674,27 @@ async fn validate_public_target(
         ));
     }
     Ok(addresses)
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn validate_public_target(
+    url: &Url,
+    allow_private_networks: bool,
+) -> anyhow::Result<Vec<std::net::SocketAddr>> {
+    validate_url_scheme(url)?;
+    if allow_private_networks {
+        return Ok(Vec::new());
+    }
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) if !is_public_ipv4(ip) => Err(anyhow!(
+            "local or private network addresses are not allowed"
+        )),
+        Some(url::Host::Ipv6(ip)) if !is_public_ip(IpAddr::V6(ip)) => Err(anyhow!(
+            "local or private network addresses are not allowed"
+        )),
+        Some(_) => Ok(Vec::new()),
+        None => Err(anyhow!("URL host is required")),
+    }
 }
 
 fn validate_url_scheme(url: &Url) -> anyhow::Result<()> {
@@ -567,7 +737,7 @@ fn is_public_ipv6(ip: Ipv6Addr) -> bool {
         || (segments[0] & 0xffc0) == 0xfe80)
 }
 
-fn valid_lang(lang: Option<&str>) -> Option<&str> {
+pub(crate) fn valid_lang(lang: Option<&str>) -> Option<&str> {
     lang.filter(|value| {
         !value.is_empty()
             && value.chars().all(|character| {
