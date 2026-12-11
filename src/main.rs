@@ -1,9 +1,3 @@
-mod config;
-mod plugins;
-mod scrape;
-mod summary;
-
-use crate::{config::Config, scrape::Summarizer};
 use axum::{
     Json, Router,
     extract::{Query, State},
@@ -14,6 +8,7 @@ use axum::{
 use clap::Parser;
 use serde::Deserialize;
 use std::path::PathBuf;
+use summaly_rs::{config::Config, scrape::Summarizer};
 
 #[derive(Parser)]
 #[command(version, about = "Misskey summaly compatible summary proxy")]

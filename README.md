@@ -50,6 +50,27 @@ curl 'http://127.0.0.1:3000/?url=https%3A%2F%2Fexample.com%2F&lang=ja-JP'
 
 Misskey系の `summalyProxy` には通常 `http://127.0.0.1:3000/` を指定します。
 
+## Cloudflare Workers
+
+同じスクレイピング実装をwasmへコンパイルし、Cloudflare Workersでも実行できます。`GET /` と `GET /url` は通常版と同じです。
+
+```sh
+rustup target add wasm32-unknown-unknown
+npm ci
+npm run worker:dev
+```
+
+デプロイ:
+
+```sh
+npx wrangler login
+npm run worker:deploy
+```
+
+Workers版はCloudflare Cache APIでレスポンスをキャッシュします。キャッシュキーは `url` と有効な `lang` を正規化した値です。成功レスポンスはサイト別モジュールのTTL指定を優先し、なければ `SUMMALY_CACHE_TTL`（既定 604800秒）、エラーレスポンスは `SUMMALY_ERROR_CACHE_TTL`（既定 3600秒）です。`SUMMALY_CACHE=false` で無効化できます。Cache APIの内容はデータセンター内に限定され、グローバルへ即時複製されるわけではありません。
+
+`wrangler.jsonc` の `vars` で `SUMMALY_USER_AGENT`、`SUMMALY_FOLLOW_REDIRECTS`、`SUMMALY_OPERATION_TIMEOUT`、`SUMMALY_CONTENT_LENGTH_LIMIT`、`SUMMALY_TWITCH_PLAYER_PARENT` などを上書きできます。Workersのfetchでは接続先IPへピン留めできないため、DNS解決結果まで検証する通常版のSSRF対策とは完全には一致しません。スキームとIPリテラルは検証し、`SUMMALY_ALLOW_PRIVATE_NETWORKS` はWorkers版では有効にしません。WorkersのURLは公開エンドポイントになるため、必要に応じてCloudflare Access・WAF・Rate Limitingで保護してください。
+
 ## Docker
 
 ghcr.io公開イメージを使えます。`latest` は `master` 追従、tag付きReleaseでは `v0.1.0` / `0.1.0` / `0.1` も公開されます。
@@ -118,6 +139,9 @@ tar -xzf summaly-rs-*-x86_64-unknown-linux-musl.tar.gz
 | `SUMMALY_CONTENT_LENGTH_REQUIRED` | `false` |
 | `SUMMALY_ALLOW_PRIVATE_NETWORKS` | `false` |
 | `SUMMALY_TWITCH_PLAYER_PARENT` | なし |
+| `SUMMALY_CACHE` (Workers) | `true` |
+| `SUMMALY_CACHE_TTL` (Workers) | `604800` seconds |
+| `SUMMALY_ERROR_CACHE_TTL` (Workers) | `3600` seconds |
 
 `allowPrivateNetworks` はローカルテスト専用です。公開サービスでは有効にしないでください。
 
