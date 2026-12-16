@@ -29,7 +29,7 @@ impl Default for Config {
                 "SummalyBot/{} (+https://github.com/lqvp/summaly-rs)",
                 env!("CARGO_PKG_VERSION")
             ),
-            follow_redirects: false,
+            follow_redirects: true,
             response_timeout_ms: 20_000,
             operation_timeout_ms: 60_000,
             content_length_limit: 10 * 1024 * 1024,
