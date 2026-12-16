@@ -231,11 +231,17 @@ impl Summarizer {
                     if summary.description.is_none() {
                         summary.description = plugin.description;
                     }
+                    // Sensitivity must never be downgraded by merging.
+                    summary.sensitive = summary.sensitive || plugin.sensitive;
                     summary.sanitize_urls();
                 }
                 Ok(summary)
             }
-            (Err(_), Some(plugin)) => Ok(plugin),
+            (Err(_), Some(mut plugin)) => {
+                // A titleless plugin fallback is degraded; refresh it sooner.
+                plugin.cache_max_age = Some(plugin.cache_max_age.unwrap_or(3600).min(3600));
+                Ok(plugin)
+            }
             (Err(error), None) => Err(error),
         }
     }
