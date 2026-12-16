@@ -23,6 +23,12 @@ enum FetchMethod {
     Head,
 }
 
+enum ProbeResult {
+    Exists,
+    Missing,
+    Inconclusive,
+}
+
 struct TransportResponse {
     status: u16,
     headers: HeaderMap,
@@ -89,11 +95,7 @@ impl Summarizer {
         let response = request.send().await?;
         let status = response.status().as_u16();
         let headers = response.headers().clone();
-        let body = if (200..300).contains(&status) {
-            read_body_limited(response, limit).await?
-        } else {
-            Vec::new()
-        };
+        let body = read_body_limited(response, limit).await?;
         Ok(TransportResponse {
             status,
             headers,
@@ -146,11 +148,7 @@ impl Summarizer {
             .map_err(|error| anyhow!(error.to_string()))?;
         let status = response.status_code();
         let headers = worker_headers_to_http(response.headers());
-        let body = if (200..300).contains(&status) {
-            read_worker_body_limited(&mut response, limit).await?
-        } else {
-            Vec::new()
-        };
+        let body = read_worker_body_limited(&mut response, limit).await?;
         Ok(TransportResponse {
             status,
             headers,
@@ -171,7 +169,12 @@ impl Summarizer {
 
         let fetched = self.fetch_html(&url, lang).await?;
         let mut summary = parse_general(&fetched.final_url, &fetched.body, &fetched.headers)
-            .ok_or_else(|| anyhow!("failed summarize"))?;
+            .filter(|summary| !is_interstitial_title(summary.title.as_deref()))
+            .ok_or_else(|| anyhow!("HTTP status {}: failed summarize", fetched.status))?;
+        if !(200..300).contains(&fetched.status) {
+            // Best effort for error statuses: keep the preview but refresh it sooner.
+            summary.cache_max_age = Some(summary.cache_max_age.unwrap_or(3600).min(3600));
+        }
         summary.url = fetched.final_url.to_string();
 
         let mut summary = self
@@ -204,12 +207,13 @@ impl Summarizer {
     }
 
     async fn fetch_html(&self, url: &Url, lang: Option<&str>) -> anyhow::Result<FetchedPage> {
-        self.fetch_text(
+        self.fetch_text_impl(
             url,
             lang,
             "text/html,application/xhtml+xml",
             &self.config.user_agent.clone(),
             self.config.follow_redirects,
+            false,
         )
         .await
     }
@@ -225,6 +229,19 @@ impl Summarizer {
         accept: &str,
         user_agent: &str,
         follow_redirects: bool,
+    ) -> anyhow::Result<FetchedPage> {
+        self.fetch_text_impl(url, lang, accept, user_agent, follow_redirects, true)
+            .await
+    }
+
+    async fn fetch_text_impl(
+        &self,
+        url: &Url,
+        lang: Option<&str>,
+        accept: &str,
+        user_agent: &str,
+        follow_redirects: bool,
+        strict_status: bool,
     ) -> anyhow::Result<FetchedPage> {
         let mut current = url.clone();
         for redirect_count in 0..=10 {
@@ -251,7 +268,7 @@ impl Summarizer {
                 continue;
             }
 
-            if !(200..300).contains(&response.status) {
+            if strict_status && !(200..300).contains(&response.status) {
                 return Err(anyhow!("HTTP status {}", response.status));
             }
 
@@ -271,6 +288,7 @@ impl Summarizer {
                 final_url,
                 headers,
                 body,
+                status: response.status,
             });
         }
         Err(anyhow!("too many redirects"))
@@ -306,46 +324,62 @@ impl Summarizer {
     }
 
     async fn head_exists(&self, raw_url: &str) -> bool {
+        match self.probe_url(raw_url, FetchMethod::Head).await {
+            ProbeResult::Exists => return true,
+            ProbeResult::Missing => {}
+            // Some servers reject or mis-handle HEAD; confirm with a small GET.
+            ProbeResult::Inconclusive => {}
+        }
+        matches!(
+            self.probe_url(raw_url, FetchMethod::Get).await,
+            ProbeResult::Exists
+        )
+    }
+
+    async fn probe_url(&self, raw_url: &str, method: FetchMethod) -> ProbeResult {
         let Ok(mut current) = Url::parse(raw_url) else {
-            return false;
+            return ProbeResult::Missing;
+        };
+        let limit = match method {
+            FetchMethod::Head => self.config.content_length_limit,
+            FetchMethod::Get => self.config.content_length_limit.min(64 * 1024),
         };
         for redirect_count in 0..=5 {
             let Ok(response) = self
-                .fetch_once(
-                    &current,
-                    FetchMethod::Head,
-                    None,
-                    &self.config.user_agent,
-                    None,
-                    self.config.content_length_limit,
-                )
+                .fetch_once(&current, method, None, &self.config.user_agent, None, limit)
                 .await
             else {
-                return false;
+                return ProbeResult::Inconclusive;
             };
             if (300..400).contains(&response.status) {
                 if redirect_count == 5 {
-                    return false;
+                    return ProbeResult::Inconclusive;
                 }
                 let Some(location) = response
                     .headers
                     .get(LOCATION)
                     .and_then(|value| value.to_str().ok())
                 else {
-                    return false;
+                    return ProbeResult::Inconclusive;
                 };
                 let Ok(next) = current.join(location) else {
-                    return false;
+                    return ProbeResult::Inconclusive;
                 };
                 if validate_url_scheme(&next).is_err() {
-                    return false;
+                    return ProbeResult::Inconclusive;
                 }
                 current = next;
                 continue;
             }
-            return (200..300).contains(&response.status);
+            return if (200..300).contains(&response.status) {
+                ProbeResult::Exists
+            } else if matches!(method, FetchMethod::Head) {
+                ProbeResult::Inconclusive
+            } else {
+                ProbeResult::Missing
+            };
         }
-        false
+        ProbeResult::Inconclusive
     }
 }
 
@@ -382,10 +416,7 @@ async fn read_worker_body_limited(
     match response.body() {
         worker::ResponseBody::Empty => return Ok(body),
         worker::ResponseBody::Body(bytes) => {
-            if bytes.len() > limit {
-                return Err(anyhow!("content length limit exceeded"));
-            }
-            return Ok(bytes.clone());
+            return Ok(bytes[..bytes.len().min(limit)].to_vec());
         }
         worker::ResponseBody::Stream(_) => {}
     }
@@ -394,10 +425,11 @@ async fn read_worker_body_limited(
         .map_err(|error| anyhow!(error.to_string()))?;
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|error| anyhow!(error.to_string()))?;
-        if body.len() + chunk.len() > limit {
-            return Err(anyhow!("content length limit exceeded"));
+        let remaining = limit.saturating_sub(body.len());
+        if remaining == 0 {
+            break;
         }
-        body.extend_from_slice(&chunk);
+        body.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
     }
     Ok(body)
 }
@@ -406,6 +438,7 @@ pub(crate) struct FetchedPage {
     pub(crate) final_url: Url,
     pub(crate) headers: HeaderMap,
     pub(crate) body: String,
+    pub(crate) status: u16,
 }
 
 pub fn parse_general(url: &Url, body: &str, headers: &HeaderMap) -> Option<Summary> {
@@ -620,10 +653,11 @@ async fn read_body_limited(response: reqwest::Response, limit: usize) -> anyhow:
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk?;
-        if body.len() + chunk.len() > limit {
-            return Err(anyhow!("content length limit exceeded"));
+        let remaining = limit.saturating_sub(body.len());
+        if remaining == 0 {
+            break;
         }
-        body.extend_from_slice(&chunk);
+        body.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
     }
     Ok(body)
 }
@@ -836,6 +870,22 @@ fn is_sensitive(document: &Html, headers: &HeaderMap) -> bool {
         || meta_content_exact_name(document, "rating").as_deref() == Some("adult")
         || meta_content_exact_name(document, "rating")
             .is_some_and(|value| value.eq_ignore_ascii_case("RTA-5042-1996-1400-1577-RTA"))
+}
+
+fn is_interstitial_title(title: Option<&str>) -> bool {
+    let Some(title) = title else {
+        return false;
+    };
+    let normalized = title.trim().to_ascii_lowercase();
+    [
+        "just a moment",
+        "attention required",
+        "checking your browser",
+        "please wait",
+        "access denied",
+    ]
+    .iter()
+    .any(|marker| normalized.starts_with(marker))
 }
 
 fn json_u32(value: &serde_json::Value) -> Option<u32> {
