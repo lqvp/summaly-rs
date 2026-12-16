@@ -95,7 +95,13 @@ impl Summarizer {
         let response = request.send().await?;
         let status = response.status().as_u16();
         let headers = response.headers().clone();
-        let body = read_body_limited(response, limit).await?;
+        // Redirect bodies are never used; skip reading them so a stalled
+        // body cannot prevent following the redirect.
+        let body = if (300..400).contains(&status) {
+            Vec::new()
+        } else {
+            read_body_limited(response, limit).await?
+        };
         Ok(TransportResponse {
             status,
             headers,
@@ -148,7 +154,13 @@ impl Summarizer {
             .map_err(|error| anyhow!(error.to_string()))?;
         let status = response.status_code();
         let headers = worker_headers_to_http(response.headers());
-        let body = read_worker_body_limited(&mut response, limit).await?;
+        // Redirect bodies are never used; skip reading them so a stalled
+        // body cannot prevent following the redirect.
+        let body = if (300..400).contains(&status) {
+            Vec::new()
+        } else {
+            read_worker_body_limited(&mut response, limit).await?
+        };
         Ok(TransportResponse {
             status,
             headers,
@@ -168,10 +180,13 @@ impl Summarizer {
         }
 
         let fetched = self.fetch_html(&url, lang).await?;
+        let error_status = !(200..300).contains(&fetched.status);
         let mut summary = parse_general(&fetched.final_url, &fetched.body, &fetched.headers)
-            .filter(|summary| !is_interstitial_title(summary.title.as_deref()))
+            // Challenge/interstitial titles are only meaningless on error
+            // statuses; a 200 page owns its title even when it looks like one.
+            .filter(|summary| !error_status || !is_interstitial_title(summary.title.as_deref()))
             .ok_or_else(|| anyhow!("HTTP status {}: failed summarize", fetched.status))?;
-        if !(200..300).contains(&fetched.status) {
+        if error_status {
             // Best effort for error statuses: keep the preview but refresh it sooner.
             summary.cache_max_age = Some(summary.cache_max_age.unwrap_or(3600).min(3600));
         }
@@ -279,10 +294,8 @@ impl Summarizer {
             if self.config.content_length_required && content_length.is_none() {
                 return Err(anyhow!("content-length is required"));
             }
-            if content_length.is_some_and(|length| length > self.config.content_length_limit) {
-                return Err(anyhow!("content-length limit exceeded"));
-            }
-
+            // Oversized bodies are truncated while reading, so a declared
+            // content-length above the limit is not a hard failure.
             let body = decode_html(&response.body, &headers);
             return Ok(FetchedPage {
                 final_url,
