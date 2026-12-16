@@ -174,7 +174,15 @@ impl Summarizer {
 
         if let Some(result) = crate::plugins::summarize(self, &url, lang).await {
             match result {
-                Ok(summary) => return Ok(summary),
+                Ok(summary)
+                    if summary
+                        .title
+                        .as_deref()
+                        .is_some_and(|title| !title.trim().is_empty()) =>
+                {
+                    return Ok(summary);
+                }
+                Ok(_) => tracing::warn!(%url, "built-in site module returned no title"),
                 Err(error) => tracing::warn!(%url, %error, "built-in site module failed"),
             }
         }
