@@ -172,6 +172,7 @@ impl Summarizer {
         let url = Url::parse(input_url).context("invalid URL")?;
         validate_public_target(&url, self.config.allow_private_networks).await?;
 
+        let mut partial_plugin: Option<Summary> = None;
         if let Some(result) = crate::plugins::summarize(self, &url, lang).await {
             match result {
                 Ok(summary)
@@ -182,29 +183,61 @@ impl Summarizer {
                 {
                     return Ok(summary);
                 }
-                Ok(_) => tracing::warn!(%url, "built-in site module returned no title"),
+                // A plugin result without a title is degraded, but its player,
+                // medias and thumbnail may not be recoverable from the generic
+                // HTML extraction, so keep it for merging or as a last resort.
+                Ok(summary) => {
+                    tracing::warn!(%url, "built-in site module returned no title");
+                    partial_plugin = Some(summary);
+                }
                 Err(error) => tracing::warn!(%url, %error, "built-in site module failed"),
             }
         }
 
-        let fetched = self.fetch_html(&url, lang).await?;
-        let error_status = !(200..300).contains(&fetched.status);
-        let mut summary = parse_general(&fetched.final_url, &fetched.body, &fetched.headers)
-            // Challenge/interstitial titles are only meaningless on error
-            // statuses; a 200 page owns its title even when it looks like one.
-            .filter(|summary| !error_status || !is_interstitial_title(summary.title.as_deref()))
-            .ok_or_else(|| anyhow!("HTTP status {}: failed summarize", fetched.status))?;
-        if error_status {
-            // Best effort for error statuses: keep the preview but refresh it sooner.
-            summary.cache_max_age = Some(summary.cache_max_age.unwrap_or(3600).min(3600));
-        }
-        summary.url = fetched.final_url.to_string();
+        let general = async {
+            let fetched = self.fetch_html(&url, lang).await?;
+            let error_status = !(200..300).contains(&fetched.status);
+            let mut summary = parse_general(&fetched.final_url, &fetched.body, &fetched.headers)
+                // Challenge/interstitial titles are only meaningless on error
+                // statuses; a 200 page owns its title even when it looks like one.
+                .filter(|summary| !error_status || !is_interstitial_title(summary.title.as_deref()))
+                .ok_or_else(|| anyhow!("HTTP status {}: failed summarize", fetched.status))?;
+            if error_status {
+                // Best effort for error statuses: keep the preview but refresh it sooner.
+                summary.cache_max_age = Some(summary.cache_max_age.unwrap_or(3600).min(3600));
+            }
+            summary.url = fetched.final_url.to_string();
 
-        let mut summary = self
-            .enrich_oembed_and_icon(&fetched.final_url, summary)
-            .await;
-        summary.sanitize_urls();
-        Ok(summary)
+            let mut summary = self
+                .enrich_oembed_and_icon(&fetched.final_url, summary)
+                .await;
+            summary.sanitize_urls();
+            Ok::<Summary, anyhow::Error>(summary)
+        }
+        .await;
+
+        match (general, partial_plugin) {
+            (Ok(mut summary), plugin) => {
+                if let Some(plugin) = plugin {
+                    if summary.player.url.is_none() {
+                        summary.player = plugin.player;
+                    }
+                    if summary.medias.is_none() {
+                        summary.medias = plugin.medias;
+                    }
+                    if summary.thumbnail.is_none() {
+                        summary.thumbnail = plugin.thumbnail;
+                    }
+                    if summary.description.is_none() {
+                        summary.description = plugin.description;
+                    }
+                    summary.sanitize_urls();
+                }
+                Ok(summary)
+            }
+            (Err(_), Some(plugin)) => Ok(plugin),
+            (Err(error), None) => Err(error),
+        }
     }
 
     async fn enrich_oembed_and_icon(&self, page_url: &Url, mut summary: Summary) -> Summary {
