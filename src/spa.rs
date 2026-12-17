@@ -23,7 +23,14 @@ pub(crate) fn extract_embedded_metadata(document: &Html, base_url: &Url) -> Embe
     merge(&mut result, extract_json_ld(document));
     merge(&mut result, extract_next_data(document));
     if let Some(image) = result.image.clone() {
-        result.image = base_url.join(&image).ok().map(|url| url.to_string());
+        // Anything that does not resolve to a fetchable http(s) URL (data:
+        // URIs, junk strings) must not shadow later fallback candidates
+        // such as apple-touch-icon.
+        result.image = base_url
+            .join(&image)
+            .ok()
+            .filter(|url| matches!(url.scheme(), "http" | "https"))
+            .map(|url| url.to_string());
     }
     result
 }
@@ -57,7 +64,13 @@ fn extract_json_ld(document: &Html) -> EmbeddedMetadata {
         let Ok(value) = serde_json::from_str::<Value>(body.trim()) else {
             continue;
         };
-        for entity in json_ld_entities(&value) {
+        // Entities describing the page content (Article etc.) win over
+        // site-wide entities (WebSite/Organization); otherwise a
+        // site-wide description/image listed first would be merged into
+        // an article's preview.
+        let mut entities = json_ld_entities(&value);
+        entities.sort_by_key(|entity| is_generic_container_entity(entity));
+        for entity in entities {
             merge(&mut result, metadata_from_json_ld_entity(entity));
         }
     }
@@ -85,11 +98,11 @@ fn json_ld_entities(value: &Value) -> Vec<&Value> {
     entities
 }
 
-fn metadata_from_json_ld_entity(entity: &Value) -> EmbeddedMetadata {
+fn is_generic_container_entity(entity: &Value) -> bool {
     let Some(map) = entity.as_object() else {
-        return EmbeddedMetadata::default();
+        return false;
     };
-    let type_is_generic_container = match map.get("@type") {
+    match map.get("@type") {
         Some(Value::String(kind)) => {
             matches!(kind.as_str(), "WebSite" | "Organization")
         }
@@ -98,7 +111,14 @@ fn metadata_from_json_ld_entity(entity: &Value) -> EmbeddedMetadata {
             .iter()
             .all(|kind| matches!(kind.as_str(), Some("WebSite" | "Organization"))),
         _ => false,
+    }
+}
+
+fn metadata_from_json_ld_entity(entity: &Value) -> EmbeddedMetadata {
+    let Some(map) = entity.as_object() else {
+        return EmbeddedMetadata::default();
     };
+    let type_is_generic_container = is_generic_container_entity(entity);
 
     // `headline` is always page content; `name` on a WebSite/Organization
     // entity is just the site name, so it is a weak fallback.
@@ -167,8 +187,14 @@ fn search_state_keys(root: &Value) -> EmbeddedMetadata {
             continue;
         };
         for (key, item) in map {
+            // Route params (`query`/`params` in Next.js state) hold URL
+            // slugs, not page content; never descend into them.
+            let normalized_key = key.to_ascii_lowercase();
+            if matches!(normalized_key.as_str(), "query" | "params") {
+                continue;
+            }
             if let Some(text) = item.as_str() {
-                let normalized = key.to_ascii_lowercase();
+                let normalized = normalized_key;
                 if result.title.is_none() && TITLE_KEYS.contains(&normalized.as_str()) {
                     result.title = non_empty_str(text);
                 }
@@ -300,6 +326,65 @@ mod tests {
         assert_eq!(
             metadata.image.as_deref(),
             Some("https://cdn.example.com/og.png")
+        );
+    }
+
+    #[test]
+    fn next_data_skips_route_query_slugs() {
+        let document = parse(
+            r#"
+            <html><head>
+            <script id="__NEXT_DATA__" type="application/json">
+            {"props":{"pageProps":{"post":{"title":"Real Article Title"}}},"query":{"title":"url-slug-title"}}
+            </script>
+            </head></html>
+        "#,
+        );
+        let base = Url::parse("https://example.com/posts/url-slug-title").unwrap();
+        let metadata = extract_embedded_metadata(&document, &base);
+        assert_eq!(metadata.title.as_deref(), Some("Real Article Title"));
+    }
+
+    #[test]
+    fn embedded_image_must_resolve_to_http() {
+        let document = parse(
+            r#"
+            <html><head>
+            <script type="application/ld+json">
+            {"@context":"https://schema.org","@type":"Article","headline":"T","image":"data:image/png;base64,xxxx"}
+            </script>
+            </head></html>
+        "#,
+        );
+        let base = Url::parse("https://example.com/").unwrap();
+        let metadata = extract_embedded_metadata(&document, &base);
+        assert_eq!(metadata.image, None);
+    }
+
+    #[test]
+    fn json_ld_article_wins_over_site_wide_entity() {
+        let document = parse(
+            r#"
+            <html><head>
+            <script type="application/ld+json">
+            {"@context":"https://schema.org","@graph":[
+                {"@type":"WebSite","name":"Site","description":"Site-wide description here.","image":"https://example.com/site-logo.png"},
+                {"@type":"Article","headline":"Article Title","description":"Article-specific description.","image":"https://example.com/article.png"}
+            ]}
+            </script>
+            </head></html>
+        "#,
+        );
+        let base = Url::parse("https://example.com/").unwrap();
+        let metadata = extract_embedded_metadata(&document, &base);
+        assert_eq!(metadata.title.as_deref(), Some("Article Title"));
+        assert_eq!(
+            metadata.description.as_deref(),
+            Some("Article-specific description.")
+        );
+        assert_eq!(
+            metadata.image.as_deref(),
+            Some("https://example.com/article.png")
         );
     }
 
