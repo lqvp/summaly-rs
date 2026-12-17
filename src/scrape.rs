@@ -508,9 +508,16 @@ pub fn parse_general(url: &Url, body: &str, headers: &HeaderMap) -> Option<Summa
         .unwrap_or_else(|| url.clone());
     let twitter_card = meta_content(&document, "twitter:card");
 
+    // SPA shells ship a static <title> and no og meta, but often carry
+    // page-specific data in JSON-LD or framework hydration state
+    // (__NEXT_DATA__ etc). Embedded data beats the HTML <title> for such
+    // pages, while proper og/twitter meta always wins.
+    let embedded = crate::spa::extract_embedded_metadata(&document, &base_url);
+
     let mut title = first_non_empty([
         meta_content(&document, "og:title"),
         meta_content(&document, "twitter:title"),
+        embedded.title.clone(),
         element_text(&document, "title"),
     ])?;
     title = clip(&normalize_spaces(&title), 100);
@@ -519,6 +526,7 @@ pub fn parse_general(url: &Url, body: &str, headers: &HeaderMap) -> Option<Summa
         meta_content(&document, "og:image"),
         meta_content(&document, "twitter:image"),
         attr_content(&document, r#"link[rel="image_src"]"#, "href"),
+        embedded.image.clone(),
         attr_content(&document, r#"link[rel="apple-touch-icon"]"#, "href"),
         attr_content(
             &document,
@@ -564,6 +572,7 @@ pub fn parse_general(url: &Url, body: &str, headers: &HeaderMap) -> Option<Summa
     let mut description = first_non_empty([
         meta_content(&document, "og:description"),
         meta_content(&document, "twitter:description"),
+        embedded.description.clone(),
         meta_content_exact_name(&document, "description"),
     ])
     .map(|value| clip(&normalize_spaces(&value), 300));
