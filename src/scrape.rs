@@ -231,7 +231,20 @@ impl Summarizer {
                 }
                 summary.url = fetched.final_url.to_string();
 
-                if !error_status && is_thin_summary(&summary) && attempt + 1 < MAX_ATTEMPTS {
+                // A page whose only rich content is an oEmbed player is
+                // not thin: enrichment below turns the oEmbed link into a
+                // player, and retrying could replace it with a lesser
+                // shell response.
+                let has_oembed = summary
+                    .extra
+                    .get("__oembedUrl")
+                    .and_then(|value| value.as_str())
+                    .is_some_and(|href| !href.is_empty());
+                if !error_status
+                    && !has_oembed
+                    && is_thin_summary(&summary)
+                    && attempt + 1 < MAX_ATTEMPTS
+                {
                     thin_fallback = Some(summary);
                     continue;
                 }
