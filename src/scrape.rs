@@ -231,20 +231,16 @@ impl Summarizer {
                 }
                 summary.url = fetched.final_url.to_string();
 
-                // A page whose only rich content is an oEmbed player is
-                // not thin: enrichment below turns the oEmbed link into a
-                // player, and retrying could replace it with a lesser
-                // shell response.
-                let has_oembed = summary
-                    .extra
-                    .get("__oembedUrl")
-                    .and_then(|value| value.as_str())
-                    .is_some_and(|href| !href.is_empty());
-                if !error_status
-                    && !has_oembed
-                    && is_thin_summary(&summary)
-                    && attempt + 1 < MAX_ATTEMPTS
-                {
+                // Enrich before judging thinness: an oEmbed link may become
+                // a player (making the result rich and not worth retrying),
+                // or may yield nothing (photo type, invalid html), in which
+                // case the page is thin and retrying is worthwhile.
+                let mut summary = self
+                    .enrich_oembed_and_icon(&fetched.final_url, summary)
+                    .await;
+                summary.sanitize_urls();
+
+                if !error_status && is_thin_summary(&summary) && attempt + 1 < MAX_ATTEMPTS {
                     thin_fallback = Some(summary);
                     continue;
                 }
@@ -258,9 +254,6 @@ impl Summarizer {
                 (None, None, Some(error)) => return Err(error),
                 (None, None, None) => return Err(anyhow!("fetch failed")),
             };
-            let final_url = Url::parse(&summary.url).unwrap_or_else(|_| url.clone());
-            let mut summary = self.enrich_oembed_and_icon(&final_url, summary).await;
-            summary.sanitize_urls();
             Ok::<Summary, anyhow::Error>(summary)
         }
         .await;
