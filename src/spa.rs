@@ -187,10 +187,12 @@ fn search_state_keys(root: &Value) -> EmbeddedMetadata {
             continue;
         };
         for (key, item) in map {
-            // Route params (`query`/`params` in Next.js state) hold URL
-            // slugs, not page content; never descend into them.
+            // The top-level `query`/`params` of Next.js state hold route
+            // params (URL slugs), not page content; never descend into
+            // them. Deeper `query` keys are application data (e.g.
+            // `pageProps.query`) and must stay searchable.
             let normalized_key = key.to_ascii_lowercase();
-            if matches!(normalized_key.as_str(), "query" | "params") {
+            if depth == 0 && matches!(normalized_key.as_str(), "query" | "params") {
                 continue;
             }
             if let Some(text) = item.as_str() {
@@ -343,6 +345,22 @@ mod tests {
         let base = Url::parse("https://example.com/posts/url-slug-title").unwrap();
         let metadata = extract_embedded_metadata(&document, &base);
         assert_eq!(metadata.title.as_deref(), Some("Real Article Title"));
+    }
+
+    #[test]
+    fn next_data_pageprops_query_stays_searchable() {
+        let document = parse(
+            r#"
+            <html><head>
+            <script id="__NEXT_DATA__" type="application/json">
+            {"props":{"pageProps":{"query":{"title":"Title From Nested Query"}}},"query":{"title":"slug"}}
+            </script>
+            </head></html>
+        "#,
+        );
+        let base = Url::parse("https://example.com/").unwrap();
+        let metadata = extract_embedded_metadata(&document, &base);
+        assert_eq!(metadata.title.as_deref(), Some("Title From Nested Query"));
     }
 
     #[test]
