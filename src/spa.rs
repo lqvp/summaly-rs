@@ -210,7 +210,9 @@ fn search_state_keys(root: &Value) -> EmbeddedMetadata {
 }
 
 fn json_string(value: Option<&Value>) -> Option<String> {
-    value.and_then(|value| value.as_str()).and_then(non_empty_str)
+    value
+        .and_then(|value| value.as_str())
+        .and_then(non_empty_str)
 }
 
 fn non_empty_str(value: &str) -> Option<String> {
@@ -232,13 +234,15 @@ mod tests {
 
     #[test]
     fn extracts_json_ld_article() {
-        let document = parse(r#"
+        let document = parse(
+            r#"
             <html><head>
             <script type="application/ld+json">
             {"@context":"https://schema.org","@type":"NewsArticle","headline":"Article Headline","description":"Article description here.","image":{"@type":"ImageObject","url":"/img/cover.jpg"}}
             </script>
             </head></html>
-        "#);
+        "#,
+        );
         let base = Url::parse("https://example.com/articles/1").unwrap();
         let metadata = extract_embedded_metadata(&document, &base);
         assert_eq!(metadata.title.as_deref(), Some("Article Headline"));
@@ -254,7 +258,8 @@ mod tests {
 
     #[test]
     fn json_ld_skips_website_name_and_handles_graph() {
-        let document = parse(r#"
+        let document = parse(
+            r#"
             <html><head>
             <script type="application/ld+json">
             {"@context":"https://schema.org","@graph":[
@@ -263,7 +268,8 @@ mod tests {
             ]}
             </script>
             </head></html>
-        "#);
+        "#,
+        );
         let base = Url::parse("https://example.com/").unwrap();
         let metadata = extract_embedded_metadata(&document, &base);
         assert_eq!(metadata.title.as_deref(), Some("Post Title"));
@@ -275,13 +281,15 @@ mod tests {
 
     #[test]
     fn extracts_next_data_page_props() {
-        let document = parse(r#"
+        let document = parse(
+            r#"
             <html><head><title>My App</title>
             <script id="__NEXT_DATA__" type="application/json">
             {"props":{"pageProps":{"post":{"title":"Hello SPA","description":"A sufficiently long description.","ogImage":"https://cdn.example.com/og.png"}}}}
             </script>
             </head></html>
-        "#);
+        "#,
+        );
         let base = Url::parse("https://example.com/posts/1").unwrap();
         let metadata = extract_embedded_metadata(&document, &base);
         assert_eq!(metadata.title.as_deref(), Some("Hello SPA"));
@@ -297,13 +305,15 @@ mod tests {
 
     #[test]
     fn next_data_ignores_short_description_noise() {
-        let document = parse(r#"
+        let document = parse(
+            r#"
             <html><head>
             <script id="__NEXT_DATA__" type="application/json">
             {"props":{"pageProps":{"item":{"description":"n/a","title":"Real Title"}}}}
             </script>
             </head></html>
-        "#);
+        "#,
+        );
         let base = Url::parse("https://example.com/").unwrap();
         let metadata = extract_embedded_metadata(&document, &base);
         assert_eq!(metadata.title.as_deref(), Some("Real Title"));
