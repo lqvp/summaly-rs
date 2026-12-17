@@ -195,23 +195,65 @@ impl Summarizer {
         }
 
         let general = async {
-            let fetched = self.fetch_html(&url, lang).await?;
-            let error_status = !(200..300).contains(&fetched.status);
-            let mut summary = parse_general(&fetched.final_url, &fetched.body, &fetched.headers)
-                // Challenge/interstitial titles are only meaningless on error
-                // statuses; a 200 page owns its title even when it looks like one.
-                .filter(|summary| !error_status || !is_interstitial_title(summary.title.as_deref()))
-                .ok_or_else(|| anyhow!("HTTP status {}: failed summarize", fetched.status))?;
-            if error_status {
-                // Best effort for error statuses: keep the preview but refresh it sooner.
-                summary.cache_max_age = Some(summary.cache_max_age.unwrap_or(3600).min(3600));
-            }
-            summary.url = fetched.final_url.to_string();
+            // Some sites (notably x.com) answer bot fetchers with a bare
+            // SPA shell at random, depending on which edge node serves the
+            // request. A thin successful result (no description, thumbnail,
+            // player or medias) is likely such a shell, so refetch a couple
+            // of times and keep the first rich result. Error statuses are
+            // stable answers and are never retried.
+            const MAX_ATTEMPTS: usize = 3;
+            let mut thin_fallback: Option<Summary> = None;
+            let mut last_error: Option<anyhow::Error> = None;
+            let mut picked: Option<Summary> = None;
 
-            let mut summary = self
-                .enrich_oembed_and_icon(&fetched.final_url, summary)
-                .await;
-            summary.sanitize_urls();
+            for attempt in 0..MAX_ATTEMPTS {
+                let fetched = match self.fetch_html(&url, lang).await {
+                    Ok(fetched) => fetched,
+                    Err(error) => {
+                        last_error = Some(error);
+                        break;
+                    }
+                };
+                let error_status = !(200..300).contains(&fetched.status);
+                let parsed = parse_general(&fetched.final_url, &fetched.body, &fetched.headers)
+                    // Challenge/interstitial titles are only meaningless on error
+                    // statuses; a 200 page owns its title even when it looks like one.
+                    .filter(|summary| {
+                        !error_status || !is_interstitial_title(summary.title.as_deref())
+                    });
+                let Some(mut summary) = parsed else {
+                    last_error = Some(anyhow!("HTTP status {}: failed summarize", fetched.status));
+                    break;
+                };
+                if error_status {
+                    // Best effort for error statuses: keep the preview but refresh it sooner.
+                    summary.cache_max_age = Some(summary.cache_max_age.unwrap_or(3600).min(3600));
+                }
+                summary.url = fetched.final_url.to_string();
+
+                // Enrich before judging thinness: an oEmbed link may become
+                // a player (making the result rich and not worth retrying),
+                // or may yield nothing (photo type, invalid html), in which
+                // case the page is thin and retrying is worthwhile.
+                let mut summary = self
+                    .enrich_oembed_and_icon(&fetched.final_url, summary)
+                    .await;
+                summary.sanitize_urls();
+
+                if !error_status && is_thin_summary(&summary) && attempt + 1 < MAX_ATTEMPTS {
+                    thin_fallback = Some(summary);
+                    continue;
+                }
+                picked = Some(summary);
+                break;
+            }
+
+            let summary = match (picked, thin_fallback, last_error) {
+                (Some(summary), _, _) => summary,
+                (None, Some(thin), _) => thin,
+                (None, None, Some(error)) => return Err(error),
+                (None, None, None) => return Err(anyhow!("fetch failed")),
+            };
             Ok::<Summary, anyhow::Error>(summary)
         }
         .await;
@@ -235,12 +277,12 @@ impl Summarizer {
                     summary.sensitive = summary.sensitive || plugin.sensitive;
                     summary.sanitize_urls();
                 }
-                Ok(summary)
+                Ok(cap_thin_cache_age(summary))
             }
             (Err(_), Some(mut plugin)) => {
                 // A titleless plugin fallback is degraded; refresh it sooner.
                 plugin.cache_max_age = Some(plugin.cache_max_age.unwrap_or(3600).min(3600));
-                Ok(plugin)
+                Ok(cap_thin_cache_age(plugin))
             }
             (Err(error), None) => Err(error),
         }
@@ -441,6 +483,24 @@ impl Summarizer {
         }
         ProbeResult::Inconclusive
     }
+}
+
+/// A thin summary carries only a title: no description, thumbnail, player
+/// or medias. For successful responses this usually means the server sent
+/// a bare SPA shell instead of the real page, so the result is degraded
+/// and worth both retrying and re-fetching soon.
+pub(crate) fn is_thin_summary(summary: &Summary) -> bool {
+    summary.description.is_none()
+        && summary.thumbnail.is_none()
+        && summary.player.url.is_none()
+        && summary.medias.is_none()
+}
+
+fn cap_thin_cache_age(mut summary: Summary) -> Summary {
+    if is_thin_summary(&summary) {
+        summary.cache_max_age = Some(summary.cache_max_age.unwrap_or(300).min(300));
+    }
+    summary
 }
 
 fn declared_content_length(headers: &HeaderMap) -> Option<usize> {
