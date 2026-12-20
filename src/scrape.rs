@@ -6,7 +6,7 @@ use anyhow::{Context, anyhow};
 use futures_util::StreamExt;
 use http::{
     HeaderMap,
-    header::{ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, LOCATION, USER_AGENT},
+    header::{ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, LOCATION, ORIGIN, USER_AGENT},
 };
 use regex::Regex;
 #[cfg(not(target_arch = "wasm32"))]
@@ -27,6 +27,14 @@ enum ProbeResult {
     Exists,
     Missing,
     Inconclusive,
+}
+
+#[derive(Clone, Copy)]
+struct FetchHeaders<'a> {
+    accept: Option<&'a str>,
+    user_agent: &'a str,
+    origin: Option<&'a str>,
+    lang: Option<&'a str>,
 }
 
 struct TransportResponse {
@@ -71,9 +79,7 @@ impl Summarizer {
         &self,
         url: &Url,
         method: FetchMethod,
-        accept: Option<&str>,
-        user_agent: &str,
-        lang: Option<&str>,
+        headers: FetchHeaders<'_>,
         limit: usize,
     ) -> anyhow::Result<TransportResponse> {
         let addresses = validate_public_target(url, self.config.allow_private_networks).await?;
@@ -84,11 +90,14 @@ impl Summarizer {
         };
         let mut request = client
             .request(method, url.clone())
-            .header(USER_AGENT, user_agent);
-        if let Some(accept) = accept {
+            .header(USER_AGENT, headers.user_agent);
+        if let Some(origin) = headers.origin {
+            request = request.header(ORIGIN, origin);
+        }
+        if let Some(accept) = headers.accept {
             request = request.header(ACCEPT, accept);
         }
-        if let Some(lang) = valid_lang(lang) {
+        if let Some(lang) = valid_lang(headers.lang) {
             request = request.header(ACCEPT_LANGUAGE, lang);
         }
 
@@ -114,23 +123,26 @@ impl Summarizer {
         &self,
         url: &Url,
         method: FetchMethod,
-        accept: Option<&str>,
-        user_agent: &str,
-        lang: Option<&str>,
+        headers: FetchHeaders<'_>,
         limit: usize,
     ) -> anyhow::Result<TransportResponse> {
         validate_public_target(url, self.config.allow_private_networks).await?;
-        let headers = worker::Headers::new();
-        headers
-            .set(USER_AGENT.as_str(), user_agent)
+        let request_headers = worker::Headers::new();
+        request_headers
+            .set(USER_AGENT.as_str(), headers.user_agent)
             .map_err(|error| anyhow!(error.to_string()))?;
-        if let Some(accept) = accept {
-            headers
+        if let Some(origin) = headers.origin {
+            request_headers
+                .set(ORIGIN.as_str(), origin)
+                .map_err(|error| anyhow!(error.to_string()))?;
+        }
+        if let Some(accept) = headers.accept {
+            request_headers
                 .set(ACCEPT.as_str(), accept)
                 .map_err(|error| anyhow!(error.to_string()))?;
         }
-        if let Some(lang) = valid_lang(lang) {
-            headers
+        if let Some(lang) = valid_lang(headers.lang) {
+            request_headers
                 .set(ACCEPT_LANGUAGE.as_str(), lang)
                 .map_err(|error| anyhow!(error.to_string()))?;
         }
@@ -142,7 +154,7 @@ impl Summarizer {
         let mut init = worker::RequestInit::new();
         init.with_method(method)
             .with_redirect(worker::RequestRedirect::Manual)
-            .with_headers(headers);
+            .with_headers(request_headers);
         let request = worker::Request::new_with_init(url.as_str(), &init)
             .map_err(|error| anyhow!(error.to_string()))?;
         let signal = worker::AbortSignal::from(worker::web_sys::AbortSignal::timeout_with_u32(
@@ -313,9 +325,12 @@ impl Summarizer {
     async fn fetch_html(&self, url: &Url, lang: Option<&str>) -> anyhow::Result<FetchedPage> {
         self.fetch_text_impl(
             url,
-            lang,
-            "text/html,application/xhtml+xml",
-            &self.config.user_agent.clone(),
+            FetchHeaders {
+                accept: Some("text/html,application/xhtml+xml"),
+                user_agent: &self.config.user_agent.clone(),
+                origin: None,
+                lang,
+            },
             self.config.follow_redirects,
             false,
         )
@@ -334,16 +349,47 @@ impl Summarizer {
         user_agent: &str,
         follow_redirects: bool,
     ) -> anyhow::Result<FetchedPage> {
-        self.fetch_text_impl(url, lang, accept, user_agent, follow_redirects, true)
-            .await
+        self.fetch_text_impl(
+            url,
+            FetchHeaders {
+                accept: Some(accept),
+                user_agent,
+                origin: None,
+                lang,
+            },
+            follow_redirects,
+            true,
+        )
+        .await
     }
 
-    async fn fetch_text_impl(
+    pub(crate) async fn fetch_text_with_origin(
         &self,
         url: &Url,
         lang: Option<&str>,
         accept: &str,
         user_agent: &str,
+        origin: &str,
+        follow_redirects: bool,
+    ) -> anyhow::Result<FetchedPage> {
+        self.fetch_text_impl(
+            url,
+            FetchHeaders {
+                accept: Some(accept),
+                user_agent,
+                origin: Some(origin),
+                lang,
+            },
+            follow_redirects,
+            true,
+        )
+        .await
+    }
+
+    async fn fetch_text_impl(
+        &self,
+        url: &Url,
+        headers: FetchHeaders<'_>,
         follow_redirects: bool,
         strict_status: bool,
     ) -> anyhow::Result<FetchedPage> {
@@ -353,9 +399,7 @@ impl Summarizer {
                 .fetch_once(
                     &current,
                     FetchMethod::Get,
-                    Some(accept),
-                    user_agent,
-                    lang,
+                    headers,
                     self.config.content_length_limit,
                 )
                 .await?;
@@ -401,9 +445,12 @@ impl Summarizer {
             .fetch_once(
                 oembed_url,
                 FetchMethod::Get,
-                None,
-                &self.config.user_agent,
-                None,
+                FetchHeaders {
+                    accept: None,
+                    user_agent: &self.config.user_agent,
+                    origin: None,
+                    lang: None,
+                },
                 self.config.content_length_limit,
             )
             .await
@@ -448,7 +495,17 @@ impl Summarizer {
         };
         for redirect_count in 0..=5 {
             let Ok(response) = self
-                .fetch_once(&current, method, None, &self.config.user_agent, None, limit)
+                .fetch_once(
+                    &current,
+                    method,
+                    FetchHeaders {
+                        accept: None,
+                        user_agent: &self.config.user_agent,
+                        origin: None,
+                        lang: None,
+                    },
+                    limit,
+                )
                 .await
             else {
                 return ProbeResult::Inconclusive;
