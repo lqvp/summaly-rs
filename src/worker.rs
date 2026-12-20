@@ -147,7 +147,7 @@ fn cache_key(target: &str, lang: Option<&str>) -> String {
     let mut key = Url::parse("https://summaly-rs.cache/").expect("static cache URL must parse");
     {
         let mut query = key.query_pairs_mut();
-        query.append_pair("v", "2");
+        query.append_pair("v", "3");
         query.append_pair("url", &normalized_target);
         if let Some(lang) = lang {
             query.append_pair("lang", &lang.to_ascii_lowercase());
